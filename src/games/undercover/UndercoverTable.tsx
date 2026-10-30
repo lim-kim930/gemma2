@@ -1199,28 +1199,11 @@ ${personalFocus}${voteThinkingInstruction}
             <button
               className="secondary-btn"
               style={{ color: '#eed4a8', borderColor: '#765538' }}
-              onClick={() => handleGenerateAiScript()}
-              disabled={isGeneratingScript || isRegeneratingPuzzle}
-              title="让 AI 随机换一个全新情景主题，并捏 4 位全新同桌 NPC 角色"
-            >
-              {isGeneratingScript ? (
-                <>
-                  <LoaderCircle className="spin" size={14} /> 构思新场景中…
-                </>
-              ) : (
-                <>
-                  <Sparkles size={14} style={{ color: '#ddb37c' }} /> 换全新场景 (AI 捏新角色)
-                </>
-              )}
-            </button>
-            <button
-              className="secondary-btn"
-              style={{ color: '#d8b98b' }}
               onClick={() => setShowScriptWorkshop(true)}
               disabled={isGeneratingScript || isRegeneratingPuzzle}
-              title="打开剧本工坊，自主挑选或输入指定主题"
+              title="打开 AI 剧本工坊，选择灵感盲盒、情境主题或自定义主题切换场景"
             >
-              <Palette size={14} /> 剧本工坊
+              <Sparkles size={14} style={{ color: '#ddb37c' }} /> 🎭 AI 剧本工坊 (切换场景)
             </button>
             <button
               className="secondary-btn"
@@ -1343,19 +1326,11 @@ ${personalFocus}${voteThinkingInstruction}
                 <button
                   className="primary-btn"
                   style={{ background: 'linear-gradient(135deg, #a05a2c, #733c16)' }}
-                  onClick={() => handleGenerateAiScript()}
+                  onClick={() => setShowScriptWorkshop(true)}
                   disabled={isGeneratingScript || isRegeneratingPuzzle}
-                  title="让 AI 随机切换全新主题场景，捏 4 位全新 NPC 开局"
+                  title="打开 AI 剧本工坊，选择灵感盲盒、情境主题或自定义主题切换场景"
                 >
-                  {isGeneratingScript ? (
-                    <>
-                      <LoaderCircle className="spin" size={15} /> 正在构思全新主题剧本…
-                    </>
-                  ) : (
-                    <>
-                      <Sparkles size={15} /> 切换全新场景 · AI 捏新角色
-                    </>
-                  )}
+                  <Sparkles size={15} /> 🎭 AI 剧本工坊 (切换场景)
                 </button>
               </div>
               <div style={{ display: 'flex', gap: '8px', justifyContent: 'center', flexWrap: 'wrap' }}>
@@ -1459,6 +1434,23 @@ ${personalFocus}${voteThinkingInstruction}
                     </p>
 
                     <div className="workshop-theme-chips">
+                      <button
+                        className={`theme-chip random-box-chip ${!selectedThemeIdea && !customThemeInput ? 'active' : ''}`}
+                        onClick={() => {
+                          setSelectedThemeIdea('');
+                          setCustomThemeInput('');
+                        }}
+                        style={{
+                          background: !selectedThemeIdea && !customThemeInput
+                            ? 'linear-gradient(135deg, rgba(221,179,124,0.3), rgba(160,90,44,0.45))'
+                            : 'rgba(221,179,124,0.08)',
+                          borderColor: !selectedThemeIdea && !customThemeInput ? '#ddb37c' : 'rgba(221,179,124,0.3)',
+                          color: '#f3e5ce',
+                          fontWeight: 'bold',
+                        }}
+                      >
+                        🎲 AI 自由盲盒 (现想现捏)
+                      </button>
                       {[
                         '深夜便利店 🏪',
                         '大厂加班夜 ☕',
@@ -1472,7 +1464,7 @@ ${personalFocus}${voteThinkingInstruction}
                         '猫咪咖啡馆 🐱',
                       ].map(theme => {
                         const rawTheme = theme.split(' ')[0];
-                        const isSelected = selectedThemeIdea === rawTheme;
+                        const isSelected = selectedThemeIdea === rawTheme && !customThemeInput;
                         return (
                           <button
                             key={theme}
@@ -1491,7 +1483,11 @@ ${personalFocus}${voteThinkingInstruction}
                     <div className="workshop-input-row">
                       <input
                         type="text"
-                        placeholder="或输入自定义情境主题（如：修仙宗门考核、荒岛露营、艺术画展…）"
+                        placeholder={
+                          !selectedThemeIdea && !customThemeInput
+                            ? '已开启【AI 自由盲盒】：不指定主题，由本地模型自由脑补全新情境与同桌…'
+                            : '或输入自定义情境主题（如：修仙宗门考核、荒岛露营、艺术画展…）'
+                        }
                         value={customThemeInput}
                         onChange={e => {
                           setCustomThemeInput(e.target.value);
@@ -1500,7 +1496,7 @@ ${personalFocus}${voteThinkingInstruction}
                         onKeyDown={e => {
                           if (e.key === 'Enter') {
                             const t = customThemeInput.trim() || selectedThemeIdea;
-                            handleGenerateAiScript(t);
+                            handleGenerateAiScript(t || undefined);
                           }
                         }}
                       />
@@ -1508,10 +1504,18 @@ ${personalFocus}${voteThinkingInstruction}
                         className="workshop-ai-generate-btn"
                         onClick={() => {
                           const t = customThemeInput.trim() || selectedThemeIdea;
-                          handleGenerateAiScript(t);
+                          handleGenerateAiScript(t || undefined);
                         }}
                       >
-                        <Sparkles size={14} /> 生成此剧本
+                        {!customThemeInput && !selectedThemeIdea ? (
+                          <>
+                            <Dices size={14} /> 自由现想开局
+                          </>
+                        ) : (
+                          <>
+                            <Sparkles size={14} /> 生成【{customThemeInput.trim() || selectedThemeIdea}】
+                          </>
+                        )}
                       </button>
                     </div>
                   </div>
