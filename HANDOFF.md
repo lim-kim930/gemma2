@@ -1,4 +1,124 @@
-## 最新实装：大模型观测探针抽屉 JSON 剧本生成流式渲染与正文冻结 Bug 根治
+## 最新实装：《谁是卧底》剧本切换通知气泡脱离文档流（零高度浮动 Toast）
+
+根据用户反馈（“还有这个提示，不要占据页面高度，现在会把角色头像往下挤”并提供截图）：
+
+### 1. 根因分析
+- 此前剧本切换与就绪通知条（`.script-notice-banner`）作为常规块级元素直接渲染在顶部状态栏（`.undercover-top-status`）与圆桌竞技场（`.round-table-arena`）之间；
+- 每次剧本切换或生成完毕出现该提示时，约 40px~50px 的常规文档流高度会导致下方的 5 人圆桌及所有角色头像整体被突兀向下挤压位移；6~8 秒后自动消失时又整体回弹，视觉颠簸明显。
+
+### 2. 优化方案（零高度定位锚点 + 绝对定位悬浮 Toast）
+- **零高度挂载锚点（`script-notice-toast-anchor`）**：
+  - 在 `UndercoverTable.tsx` 中为通知条引入 `.script-notice-toast-anchor` 容器；
+  - 样式设定 `height: 0; width: 100%; margin: 0; padding: 0; pointer-events: none; z-index: 50; position: relative;`，在常规文档流中占据 **0px 高度**，彻底杜绝向下挤压圆桌头像；
+- **自适应水平居中悬浮 Toast（`script-notice-banner`）**：
+  - 提示条采用 `position: absolute; top: 10px; left: 50%; transform: translate(-50%, 0);` 优雅悬浮于顶部状态栏下方；
+  - 增加毛玻璃（`backdrop-filter: blur(8px)`）与柔和阴影（`box-shadow: 0 8px 24px rgba(0, 0, 0, 0.6)`）；
+  - 定制专属入场动效 `@keyframes toastSlideDownFade`，保持 `X` 轴 `-50%` 居中同时附带 `Y` 轴平滑滑入，保证在各种屏幕宽度与状态栏换行时始终水平居中且不晃动角色。
+
+### 3. 验证结果
+- **单元测试**：`pnpm test` **41 项测试全部全绿通过**。
+- **生产构建**：`pnpm build` **0 错误顺利编译**。
+
+---
+
+## 历史实装：《谁是卧底》AI 剧本生成随机种子动态化与提示词多样性解冻
+
+根据用户反馈（“为什么我每次选择江湖烩菜，生成的NPC的名字、谜题，都是一样的？”）：
+
+### 1. 深度根因排查
+- **底层采样器随机种子未注入（`src/model.worker.ts` & `src/core/llm/modelBridge.ts`）**：
+  - LiteRT-LM WebGPU / WASM 会话在未传递 `seed` 参数时，底层 C++ 采样器默认使用固定种子 `0`；
+  - 在固定种子 + 相同提示词的情况下，哪怕设置了 `temperature` 和 `top_p`，模型生成的每一步概率分布抽取在数学上是 100% 确定的；
+- **剧本提示词静态化且注意力高度聚拢（`src/games/undercover/undercover.ts`）**：
+  - `buildScriptPrompt` 拼装的 Prompt 为完全静态文本（`请围绕主题【江湖客栈】...`）；
+  - Gemma 4 在面对“江湖客栈”且输入恒定时，自然概率最高聚焦在标配四套路人设（掌柜老赵、丫鬟小翠、剑客阿强、食客李大妈）与酒肆经典热菜（烩菜与炖菜）。
+
+### 2. 核心修复方案
+- **采样器种子动态化注入（`src/model.worker.ts` & `src/core/llm/modelBridge.ts`）**：
+  - `ChatRequestOptions` 与 `ModelCallLog` 支持 `seed?: number`；
+  - `model.worker.ts` 中 `SamplerParameters` 注入动态随机种子 `seed: typeof data.seed === 'number' ? data.seed : Math.floor(Math.random() * 2147483647)`；
+- **剧本工坊 Prompt 动态创意视角启发与反套路约束（`src/games/undercover/undercover.ts`）**：
+  - 动态抽取 5 类切入维度（食材配料口感、随身器物外观、市井生活行当、环境时令规矩、日常储藏保鲜），并在 Prompt 中强化反套路指令与多样性要求；
+  - `generateUndercoverScript` 调用时显式传入高熵随机 seed 与 `temperature: 0.85`，使每次哪怕生成同一主题也能产出截然不同的 NPC 阵容与新颖词对。
+
+### 3. 验证结果
+- **单元测试**：`pnpm test` **41 项测试全部通过**（含 `generateUndercoverScript must supply dynamic random seed` 断言）。
+- **生产构建**：`pnpm build` **0 错误顺利编译**。
+
+---
+
+## 历史实装：《谁是卧底》角色名称前缀编号去重与发言顺位纯净化
+
+根据用户反馈（“既然现在谁是卧底，已经有了发言序号，是不是可以把角色名称前面的 1号、2号... 去掉了”）：
+
+### 1. 现状分析与优化动机
+- **双重编号冲突**：在上一阶段实装了“顺时针流转接棒系统”和“首发位整局锚定机制”后，每位存活玩家在发言阶段均会动态分配当轮的发言顺位序号（`#1`、`#2`、`#3`、`#4`、`#5`），并呈现在座位右上角的角标和发言进度胶囊条上；
+- **旧版冗余与认知混淆**：此前座位卡片和顺位指示器依然保留了静态座次前缀（如 `1号: 老张`、`#1 4号 大壮`），当首发位不是 1 号位时（例如 4 号大壮首发时显示为 `#{1} 4号 大壮`），两个数字同时出现会严重干扰玩家对“当前谁在发言、轮到第几个”的直观判断；
+- **角色化与拟真体验**：每位玩家与 AI 均已有独立、生动的姓名（老张、小豪、阿梅、大壮、阿华），去除生硬的座次编号前缀让桌游体验更贴近现实面对面互动。
+
+### 2. 核心调整细节（`src/games/undercover/UndercoverTable.tsx`）
+- **圆桌玩家卡片与顺位指示条纯净化**：
+  - 座位卡片姓名由 `{p.seatNumber}号: {p.name}` 调整为纯净角色名：`老张`、`小豪`、`阿梅`、`大壮`、`阿华 (你)`；
+  - 座位悬浮 Tooltip 移除真人玩家座次前缀：`阿华（你 · 神探当事人）`；
+  - 发言顺位跟踪面板（`order-chips-strip`）移除座次号，仅保留顺位序号与角色名：`#1 大壮`、`#2 阿华(你)`、`#3 老张` 等，清晰不冲突；
+- **公投、复盘与结算面板纯净化**：
+  - 复盘历史全场发言由 `小林 (1号): “...”` 纯化为 `小林: “...”`；
+  - 公投密函记录由 `老张 (1号) ➔ 投给 小豪 (2号)` 纯化为 `老张 ➔ 投给 小豪`；
+  - 本轮出局揭晓由 `💥 本轮出局：1号【老张】` 纯化为 `💥 本轮出局：【老张】`；
+  - 观战提示由 `剩余存活玩家（1号【老张】、2号【小豪】...）` 纯化为 `（【老张】、【小豪】...）`；
+  - 终局结算公告真实卧底纯化为 `真实卧底是：【大壮】！`；
+  - 探针抽屉实时公投遥测由 `投给 2号: 理由` 优化为 `投给 小豪: 理由`；
+- **底层架构无缝兼容**：
+  - 物理圆桌环形排布与 CSS Grid 定位（`data-seat="1"` ~ `data-seat="5"`）和后端投票与出局算法完全保持稳定不变。
+
+### 3. 验证结果
+- **单元测试**：`pnpm test` **41 项测试全部全绿通过**。
+- **生产构建**：`pnpm build` **0 错误顺利编译**。
+- **端到端浏览器测试**：`pnpm test:browser` **18 项测试全绿通过**（1 项真实 WebGPU 硬件加载按预设跳过）。
+
+---
+
+## 历史实装：《谁是卧底》思维链“强迫症自检死循环”根治与采样本质修复
+
+根据用户反馈（截图显示卧底角色“阿强”在思维链推演中已定稿优质台词 `"闻着挺浓郁的，吃起来感觉特别顶饱。"`，但在末尾陷入了机械循环自检：`Wait, I'll check the "no AI-speak" rule... Good... Wait, I'll check the "no poetic" rule... Good...`，重复循环上百次）：
+
+### 1. 深度根因排查
+- **底层写死纯贪心解码（`SamplerType.GREEDY`）**：
+  - 此前前端在 `UndercoverTable.tsx` 传入了 `temperature: 0.7`，但底层 WebGPU Worker（`src/model.worker.ts`）在初始化会话时硬编码了 `samplerParams: { type: SamplerType.GREEDY }`；
+  - 贪心解码（argmax）每步只选概率最高的单一 Token。一旦进入周期性反思（`Wait, I'll check... Good`），自注意力机制会对该周期模式赋予极高权重，导致模型在数学上无法自行跳出，形成死锁循环。
+- **Prompt 负向禁令过载引发“规则焦虑”**：
+  - 此前 System Prompt 与 Prompt 充斥着长篇“最高铁律”、“绝对严禁”、“必须”等 6~8 项负向规则，思考模型在 CoT 中生成了过长的 checklist，随后不断重复回环验证。
+- **缺少思考收敛与终止指令（Exit Trigger）**：
+  - 提示词只要求在 `<thought>` 内推演，在 `</thought>` 外说台词，但未要求“定稿后必须立即闭合标签”，且此前将 `maxTokens` 放大到了 4096，导致模型在贪心策略下把 4K 空间全部耗尽在循环中。
+- **容错提取曾缺少中文字符过滤**：
+  - 当模型未闭合标签而触发 `parseThoughtAndOutput` 倒序扫描引号时，末尾循环的英文规则名（如 `"no quotes"`、`"no greeting"`）因缺少中文校验而被误当作发言台词。
+
+### 2. 核心修复措施
+- **对齐 Google 官方标准采样最佳实践（`src/model.worker.ts` & `src/core/llm/modelBridge.ts`）**：
+  - 严格根据 Google 官方在 Hugging Face 模型卡及 Unsloth 指南中的标准采样规范：
+    - **开启 Thinking 推理模式时**：默认采用 `temperature: 1.0`、`top_p: 0.95`、`top_k: 64`，保障思维链有充沛的探索广度与概率跳脱能力；
+    - **未开启 Thinking / 日常对话平衡模式时**：默认采用 `temperature: 0.7`、`top_p: 0.95`、`top_k: 64`；
+    - **结构化/确定性任务（或显式传入 `temperature: 0`）**：自动回退为纯确定性 `SamplerType.GREEDY`；
+  - `ChatRequestOptions` 与 `ModelCallLog` 贯通 `topP` 与 `topK` 配置；
+  - 《谁是卧底》角色发言开启思考时对齐使用 `temperature: 1.0, topP: 0.95, topK: 64`；公投 JSON 环节使用 `temperature: 0.8`；《伪人公寓》访客心理博弈同步对齐；
+  - 大模型观测探针抽屉（`ModelInspectorDrawer.tsx`）元数据条新增呈现实时采样参数徽标（`T: 1.0`、`top_p: 0.95`、`top_k: 64`），透明可视化。
+- **流式思考链周期性死循环主动拦截机制（`detectThinkingRepetitionLoop`）**：
+  - 在 Worker 流式读取循环中注入周期模式检测：实时监测末尾 450 字符窗口中的连续重复块（12~120 字符重复 3 次以上）或高频重复行；
+  - 一旦在思考链（`activeChannel === 'thought'` 或未闭合的 `<thought>`）中检测到重复反思，立即记录警告并注入 `</thought>` 闭合标签，主动执行 `reader.cancel()` 优雅提前终止，杜绝前端 3 分钟卡死。
+- **Prompt 规则精炼与硬性刹车指令（`src/games/undercover/UndercoverTable.tsx`）**：
+  - 精简并规范 System Prompt 与 Prompt，将极端禁令整合为自然平白、独立增量与心理博弈；
+  - 在 `thinkingInstruction` 中加入硬性收敛指令：`“【⚠️ 关键终止规则】：草拟好台词并确认未泄露秘密词后，必须立刻输出 </thought> 闭合标签，严禁在内部反复兜圈或多轮重复检查！闭合后立即对大家说出台词。”`；
+  - 发言与公投的最大 Token 数由 4096 收敛至更合理的 2048。
+- **台词提取逻辑中文化与规则词过滤（`src/games/undercover/undercover.ts`）**：
+  - 在 `parseThoughtAndOutput` 的 `isForbidden` 中，加入中文强制约束（对局环境下必须包含中文字符 `[\u4e00-\u9fa5]`）与英文自检词过滤（`/^(?:no\s+|option\s*\d|rule\s*\d|good|wait|chars)/i`），彻底杜绝把 `"no quotes"` 等规则标签误提取为台词。
+
+### 3. 验证结果
+- **单元测试**：`pnpm test` **41 项测试全部全绿通过**（在 `tests/extended_games.test.ts` 新增对阿强陷入反思死循环时准确提取目标台词 `"闻着挺浓郁的，吃起来感觉特别顶饱。"` 的断言用例）。
+- **生产构建**：`pnpm build` **0 错误顺利编译**。
+
+---
+
+## 上一阶段实装：大模型观测探针抽屉 JSON 剧本生成流式渲染与正文冻结 Bug 根治
 
 根据用户反馈（“AI生成卧底剧本的时候，右侧抽屉里，这种内容好像渲染不出来”，截图显示探针中“公开输出 / 正文内容”仅有 1 字符 `{` 或 3 字符 ` ``` `，而原始文本实际已完整输出 1134 字符 JSON）：
 

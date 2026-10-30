@@ -510,9 +510,19 @@ export function buildScriptPrompt(themeIdea?: string): { systemPrompt: string; p
   ]
 }`;
 
+  const creativeAngles = [
+    '食材、配料、做法与口感滋味',
+    '随身器物、工具材质与外观手感',
+    '市井生活、行当身份与日常往来',
+    '环境陈设、时令季节与特殊规矩',
+    '日常消耗、储藏保鲜与购买习惯',
+  ];
+  const angleHint = creativeAngles[Math.floor(Math.random() * creativeAngles.length)];
+
   const prompt = themeIdea && themeIdea.trim()
-    ? `请围绕主题【${themeIdea.trim()}】，严格按照上述规范生成一组高平衡度的《谁是卧底》词对和 4 位同桌 NPC 角色 JSON。直接输出纯 JSON。`
-    : `请自由构思一个接地气、生动有趣的日常生活或趣味情景主题，严格按照上述规范生成一组高平衡度的《谁是卧底》词对和 4 位同桌 NPC 角色 JSON。直接输出纯 JSON。`;
+    ? `请围绕主题【${themeIdea.trim()}】，严格按照上述规范生成一组高平衡度的《谁是卧底》词对和 4 位同桌 NPC 角色 JSON。
+【多样性要求】：请发挥创意，构思新颖、非套路化的词对与个性鲜明的 NPC（可重点参考切入视角：${angleHint}，角色姓名与身份切忌模式化），直接输出纯 JSON。`
+    : `请自由构思一个接地气、生动有趣的日常生活或趣味情景主题，严格按照上述规范生成一组高平衡度的《谁是卧底》词对和 4 位同桌 NPC 角色 JSON（可重点参考切入视角：${angleHint}），直接输出纯 JSON。`;
 
   return { systemPrompt, prompt };
 }
@@ -585,6 +595,7 @@ export async function generateUndercoverScript(
     temperature?: number;
     enableThinking?: boolean;
     message?: string;
+    seed?: number;
   }) => Promise<{ output: string; requestId?: string }>,
   themeIdea?: string,
   onParsed?: (script: UndercoverScript, requestId?: string) => void
@@ -601,8 +612,9 @@ export async function generateUndercoverScript(
       systemPrompt,
       prompt,
       maxTokens: 1024,
-      temperature: 0.8,
+      temperature: 0.85,
       enableThinking: false, // For fast and direct JSON generation
+      seed: Math.floor(Math.random() * 2147483647),
       message: 'AI 导演正在构思主题词对与捏造同桌 NPC…',
     });
 
@@ -863,6 +875,11 @@ export function parseThoughtAndOutput(
 
     const isForbidden = (cand: string): boolean => {
       const lower = cand.toLowerCase().trim();
+      // 1. 若处于对局环境（指定了秘密词），台词必须包含中文字符，杜绝提取英文自检规则（如 "no quotes" 等）
+      if (options?.secretWord && !/[\u4e00-\u9fa5]/.test(cand)) return true;
+      // 2. 过滤常见的思考反思词与规则标记
+      if (/^(?:no\s+|option\s*\d|rule\s*\d|good|wait|sounds\s+like|let's|length|chars)/i.test(lower)) return true;
+      // 3. 严禁包含或等同于秘密词与词对
       for (const f of forbidden) {
         if (f && (lower === f || lower.includes(f))) return true;
       }

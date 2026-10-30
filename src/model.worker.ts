@@ -10,6 +10,26 @@ declare const __WASM_URL__: string | undefined;
 
 const DEFAULT_CDN_WASM_URL = 'https://cdn.jsdelivr.net/npm/@litert-lm/core@0.18.0/wasm/';
 
+function detectThinkingRepetitionLoop(text: string): boolean {
+  if (text.length < 200) return false;
+  const tail = text.slice(-450);
+
+  // Check 1: Consecutive repeating block of 12-120 chars
+  const blockMatch = tail.match(/(.{12,120}?)\1{2,}/s);
+  if (blockMatch) return true;
+
+  // Check 2: Repeated lines/phrases appearing 3+ times in tail window
+  const lines = tail.split(/[\n;]/).map(s => s.trim()).filter(s => s.length >= 10);
+  const counts = new Map<string, number>();
+  for (const line of lines) {
+    const c = (counts.get(line) || 0) + 1;
+    if (c >= 3) return true;
+    counts.set(line, c);
+  }
+
+  return false;
+}
+
 async function resolveWasmRuntimeUrl(): Promise<string> {
   if (typeof __WASM_URL__ !== 'undefined' && __WASM_URL__) {
     return __WASM_URL__;
@@ -118,6 +138,27 @@ self.onmessage = async ({ data }) => {
       if (!engine) throw new Error('请先加载本地 Gemma 模型。');
       cancelled = false;
       send('progress', { status: 'generating', message: data.message || 'Gemma 正在思考…' });
+
+      // 官方标准默认参数（Google 官方 Hugging Face & Unsloth 推荐）：
+      // 开启 Thinking 推理模式时：temperature 1.0, top_p 0.95, top_k 64
+      // 未开启 Thinking 时（日常平衡模式）：temperature 0.7, top_p 0.95, top_k 64
+      const defaultTemp = data.enableThinking ? 1.0 : 0.7;
+      const temp = typeof data.temperature === 'number' ? data.temperature : defaultTemp;
+      const seed = typeof data.seed === 'number'
+        ? data.seed
+        : Math.floor(Math.random() * 2147483647);
+      const samplerParams = temp > 0
+        ? {
+            type: SamplerType.TOP_P,
+            temperature: temp,
+            p: typeof data.topP === 'number' ? data.topP : 0.95,
+            k: typeof data.topK === 'number' ? data.topK : 64,
+            seed,
+          }
+        : {
+            type: SamplerType.GREEDY,
+          };
+
       conversation = await engine.createConversation({
         preface: {
           messages: [{ role: 'system', content: data.systemPrompt || '你是一位风趣、机智且富有创意的游戏主持人。' }],
@@ -125,12 +166,13 @@ self.onmessage = async ({ data }) => {
         },
         sessionConfig: {
           maxOutputTokens: data.maxTokens || 4096,
-          samplerParams: { type: SamplerType.GREEDY },
+          samplerParams,
         },
       });
       const start = performance.now();
       let output = '';
       let activeChannel: string | null = null;
+      let loopBroke = false;
       const reader = conversation.sendMessageStreaming(data.prompt).getReader();
       try {
         while (true) {
@@ -148,6 +190,16 @@ self.onmessage = async ({ data }) => {
                     activeChannel = chName;
                   }
                   output += chContent;
+
+                  // Safety brake: check for infinite verification loops in thinking channel
+                  if (detectThinkingRepetitionLoop(output)) {
+                    console.warn('[model.worker] Thinking repetition loop detected, terminating thinking early.');
+                    output += `</${activeChannel}>`;
+                    activeChannel = null;
+                    loopBroke = true;
+                    await reader.cancel();
+                    break;
+                  }
                 } else {
                   if (activeChannel) {
                     output += `</${activeChannel}>`;
@@ -158,6 +210,7 @@ self.onmessage = async ({ data }) => {
               }
             }
           }
+          if (loopBroke) break;
 
           // 2. Process primary content
           let contentChunk = '';
@@ -177,6 +230,15 @@ self.onmessage = async ({ data }) => {
               activeChannel = null;
             }
             output += contentChunk;
+
+            // Safety brake: check for unclosed markdown/text thinking tags looping
+            const hasUnclosedThought = /<(?:thought|think)>((?!<\/(?:thought|think)>)[\s\S])*$/i.test(output);
+            if (hasUnclosedThought && detectThinkingRepetitionLoop(output)) {
+              console.warn('[model.worker] Content thinking repetition loop detected, closing thought and terminating early.');
+              output += '</thought>';
+              await reader.cancel();
+              break;
+            }
           }
 
           send('chatToken', { requestId: data.requestId, text: output });

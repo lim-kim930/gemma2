@@ -147,26 +147,16 @@ ${othersPastSpeeches.map(s => `  - ${s.speakerName}（${s.seatNumber}号）：�
 你坐在 ${currentSpeaker.seatNumber} 号位，名字叫【${currentSpeaker.name}】（性格风格：${currentSpeaker.personality}）。
 你的秘密词是：【${currentSpeaker.word}】。
 
-【⚠️ 最高铁律：必须说普通人自然大白话，严禁 AI 腔、中二或矫揉造作台词】：
-1. 绝对严禁使用任何诗意比喻、文艺腔、中二口癖、抒情排比或戏剧台词！
-   - 严禁出现“那抹亮色”、“璀璨”、“战袍”、“灵魂与命运”、“羁绊”、“分子结构”、“语义密度”等做作怪异的辞藻！
-   - 严禁出现夸张恶搞修辞（如“鼻涕眼泪像喷泉一样喷出来”、“加班流泪”）。
-2. 必须像普通年轻人在桌游吧面对面聊天一样，说纯正、平实、接地气的大白话！
-   - 真实平实地描述生活经验（例如物品的日常放置位置、使用时的物理触感、具体的保存习惯等）。
-3. 【严禁跟风拾人牙慧，提供独立增量信息】：
-   - 绝对严禁复读、改写或变相附和别人已经说过的属性（例如前面有人提了购买地点/价格，你就绝不能再提买法；别人提了特定烹饪/吃法，你就绝不能再提吃法）。
-   - 在真实对局中，重复别人已经讲过的点会被全员当成“自己没想法、故意抄作业掩饰身份”的卧底而遭到集体投出！
-   - 必须观察前人发言，避开所有已经出现过的属性，从一个前人从未提过的全新生活角度独立描述。
-4. 《谁是卧底》游戏法则与心理博弈：
-   - 场上 5 人中有 1 位卧底，其他人是平民。你不知道自己是平民还是卧底，通过对比大家的发言推测。
-   - 绝对不能直接说出秘密词【${currentSpeaker.word}】！
-   - 描述要既能让同伴意会，又不要太露骨。若发现自己词与多数人疑似有差异，应在保持真实常识的基础上寻找独立切入点自保，绝对严禁抄袭或复读他人的点。
-5. 语言长度控制：直接输出一句 10~25 字的大白话，不要带书名号或引号，不要客套打招呼。`;
+【游戏说话规范与生活化要求】：
+1. 真实平白：像普通人在桌游吧聊天一样说自然接地气的大白话，不要书面腔、中二戏剧感或做作比喻。
+2. 独立增量：避开前人已提过的所有属性（如别人说了吃法、价格或包装，你就换一个新生活角度），绝不跟风复读。
+3. 心理博弈：绝对不能直接说出秘密词【${currentSpeaker.word}】！若推测自己是卧底，在常识基础上巧妙自保。
+4. 长度控制：直接输出一句 10~25 字的大白话，不要带书名号或引号，不要客套打招呼。`;
 
         const thinkingInstruction = enableAiThinking
-          ? `\n4. 【内心推演格式】：
-- 在 <thought> 标签内构思局势、盘算其他人发言并推演自己的发言切入点。
-- 在 </thought> 之后，输出你对大家说的那句台词（10-25字）。切记：思考在标签内，对大家说的公开发言必须在 </thought> 之后输出！`
+          ? `\n4. 【内心推演与立即收敛要求】：
+- 在 <thought> 标签内简要推演局势与切入点（控制在 150 字以内）。
+- 【⚠️ 关键终止规则】：草拟好台词并确认未泄露秘密词后，必须立刻输出 </thought> 闭合标签，严禁在内部反复兜圈或多轮重复检查！闭合后立即对大家说出台词。`
           : '';
 
         const prompt = `现在是【第 ${gameState.round} 轮发言】。
@@ -176,16 +166,17 @@ ${othersHistoryContext}
 ${myHistoryContext}
 【本轮大白话发言要求】：
 1. 建议全新切入维度：${angleHint}。
-2. 核心铁律：【绝对严禁重复其他人已说过的内容】！仔细阅读上方其他人已提及的发言，凡是别人已经讲过的特征（如别人说了哪买、说了某种特定做法、或说了某种外观），你都必须避开！
-3. 用一句普通生活经验大白话（10~25字），提供一个全新的、未被提及的独立观察，证明你有真实词汇信息，而不是在抄别人作业。
-4. 牢记：像现实中朋友玩桌游一样说大白话！绝对不要文艺做作修辞！严禁出现词汇【${currentSpeaker.word}】！${thinkingInstruction}
-请作为【${currentSpeaker.name}】，在 </thought> 闭合后说出你这轮的一句平常台词：`;
+2. 避开重复：凡是别人已讲过的特征，你都必须避开，提供一个全新的独立观察。
+3. 用一句普通生活经验大白话（10~25字），绝对不要文艺做作修辞，严禁出现秘密词【${currentSpeaker.word}】！${thinkingInstruction}
+请作为【${currentSpeaker.name}】，拟定台词后立即闭合 </thought>，并在闭合后说出你这轮的一句平常台词：`;
 
         const chatPromise = chat({
           systemPrompt,
           prompt,
-          maxTokens: enableAiThinking ? 4096 : 256,
-          temperature: 0.7,
+          maxTokens: enableAiThinking ? 2048 : 256,
+          temperature: enableAiThinking ? 1.0 : 0.7,
+          topP: 0.95,
+          topK: 64,
           enableThinking: enableAiThinking,
           message: `${currentSpeaker.name} 正在深度权衡局势组织发言…`,
           onToken: (tok) => {
@@ -428,7 +419,7 @@ ${myHistoryContext}
         voterSeat: playerSeat.seatNumber,
         voterName: playerSeat.name,
         targetSeat: targetSeatNumber,
-        targetName: playerTarget?.name || `${targetSeatNumber}号`,
+        targetName: playerTarget?.name || '嫌疑人',
         reason: '作为神探，通过本轮发言比对，我认为TA的描述偏差最明显！',
       });
     }
@@ -467,7 +458,7 @@ ${myHistoryContext}
 5. 必须在存活候选人（${candidateList}）中找出与你的词【${p.word}】或者全场大部分人描述偏差最大的一位。`;
 
         const voteThinkingInstruction = enableAiThinking
-          ? `\n可在 <thought> 标签内推演各位候选人的发言矛盾与可疑点，推演完毕后必须在 </thought> 标签外输出你的最终投票 JSON：{"targetSeat": 候选人数字, "reason": "一句话理由"}`
+          ? `\n可在 <thought> 标签内简要推演各位候选人的发言矛盾（简要推演后立刻闭合 </thought>，严禁兜圈重复检查），推演完毕后必须在 </thought> 标签外输出你的最终投票 JSON：{"targetSeat": 候选人数字, "reason": "一句话理由"}`
           : '';
 
         const prompt = `现在进入第 ${gameState.round} 轮公投环节！存活候选人：${candidateList}。
@@ -479,7 +470,7 @@ ${personalFocus}${voteThinkingInstruction}
 请按 JSON 格式在 </thought> 之后输出你的投票和一句平常大白话指控理由（15-25字，指出具体常识出入，说人话，严禁扣虚浮帽子）：
 {"targetSeat": 候选人座位数字, "reason": "指控理由（指出其在事物功能/常识/属性上的冲突，说大白话）"}`;
 
-        // 思考模式下超时时间放开至 3 分钟（180秒），避免 4K Tokens 深度推演时过早超时；非思考模式保持 45 秒
+        // 思考模式下超时时间放开至 3 分钟（180秒），避免端侧 GPU 深度推演时过早超时；非思考模式保持 45 秒
         const voteTimeoutMs = enableAiThinking ? 180000 : 45000;
         const voteTimeoutPromise = new Promise<never>((_, reject) =>
           setTimeout(() => reject(new Error('AI 投票响应超时（已等待 3 分钟）')), voteTimeoutMs)
@@ -488,8 +479,10 @@ ${personalFocus}${voteThinkingInstruction}
         const chatPromise = chat({
           systemPrompt,
           prompt,
-          maxTokens: enableAiThinking ? 4096 : 256,
-          temperature: 0.7,
+          maxTokens: enableAiThinking ? 2048 : 256,
+          temperature: enableAiThinking ? 0.8 : 0.6,
+          topP: 0.95,
+          topK: 64,
           enableThinking: enableAiThinking,
           message: `${p.name} 正在深度分析指控投票…`,
         });
@@ -513,7 +506,8 @@ ${personalFocus}${voteThinkingInstruction}
         if (!aiVote) {
           const match = candidateSource.match(/([1-5])\s*号/);
           const targetSeat = match ? Number(match[1]) : null;
-          const valid = candidates.find(c => c.seatNumber === targetSeat);
+          const matchedByName = candidates.find(c => candidateSource.includes(c.name));
+          const valid = (targetSeat ? candidates.find(c => c.seatNumber === targetSeat) : null) || matchedByName;
           const chosen = valid || candidates[0];
           aiVote = {
             targetSeat: chosen.seatNumber,
@@ -521,8 +515,9 @@ ${personalFocus}${voteThinkingInstruction}
             thinking: aiVoteThought,
           };
         }
+        const resolvedTarget = alivePlayers.find(c => c.seatNumber === aiVote!.targetSeat);
         if (res.requestId && aiVote) {
-          gemmaBridge.updateLogSpeech(res.requestId, `投给 ${aiVote.targetSeat}号: ${aiVote.reason}`);
+          gemmaBridge.updateLogSpeech(res.requestId, `投给 ${resolvedTarget?.name || `${aiVote.targetSeat}号`}: ${aiVote.reason}`);
         }
       } catch (err) {
         console.error(`[Undercover] Voting error for ${p.name}:`, err);
@@ -542,7 +537,7 @@ ${personalFocus}${voteThinkingInstruction}
         voterSeat: p.seatNumber,
         voterName: p.name,
         targetSeat: aiVote!.targetSeat,
-        targetName: targetPlayer?.name || `${aiVote!.targetSeat}号`,
+        targetName: targetPlayer?.name || '嫌疑人',
         reason: cleanReason,
         thinking: aiVote!.thinking,
       });
@@ -724,17 +719,20 @@ ${personalFocus}${voteThinkingInstruction}
         </div>
       </div>
 
-      {/* 剧本切换/就绪动态通知 */}
+      {/* 剧本切换/就绪动态通知：浮动 Toast 容器，绝不挤占页面高度 */}
       {scriptNotice && (
-        <div className="script-notice-banner">
-          <span>{scriptNotice}</span>
-          <button
-            className="icon-button"
-            onClick={() => setScriptNotice(null)}
-            style={{ padding: '2px', height: 'auto' }}
-          >
-            <X size={13} />
-          </button>
+        <div className="script-notice-toast-anchor">
+          <div className="script-notice-banner">
+            <span>{scriptNotice}</span>
+            <button
+              className="icon-button"
+              onClick={() => setScriptNotice(null)}
+              style={{ padding: '2px', height: 'auto' }}
+              title="关闭提示"
+            >
+              <X size={13} />
+            </button>
+          </div>
         </div>
       )}
 
@@ -781,14 +779,14 @@ ${personalFocus}${voteThinkingInstruction}
                       <div key={idx} className="history-log-entry">
                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                           <span>
-                            <b>{s.speakerName} ({s.seatNumber}号):</b> “{s.text}”
+                            <b>{s.speakerName}:</b> “{s.text}”
                           </span>
                           {s.thinking && (
                             <button
                               className="history-entry-thought-btn"
                               onClick={() => setActiveThinkingModal({
                                 title: `${s.speakerName} 的第 ${r} 轮思考推演`,
-                                subtitle: `${s.seatNumber}号位 · 发言前心理暗战`,
+                                subtitle: `${s.speakerName} · 发言前心理暗战`,
                                 content: s.thinking!,
                               })}
                             >
@@ -814,7 +812,7 @@ ${personalFocus}${voteThinkingInstruction}
                     <div className="history-vote-round-header">
                       <span className="history-vote-round-tag">第 {vr.round} 轮公投结果</span>
                       <span className={`history-eliminated-badge ${vr.eliminatedRole === 'undercover' ? 'undercover' : 'civilian'}`}>
-                        💥 本轮出局：<b>{vr.eliminatedSeat}号【{vr.eliminatedName}】</b>
+                        💥 本轮出局：<b>【{vr.eliminatedName}】</b>
                         （身份：{vr.eliminatedRole === 'undercover' ? '🎯 卧底' : '👥 平民'}）
                       </span>
                     </div>
@@ -823,7 +821,7 @@ ${personalFocus}${voteThinkingInstruction}
                         <div key={vIdx} className="history-vote-item-row">
                           <div className="history-vote-main">
                             <span className="history-voter-chip">
-                              {v.voterName} ({v.voterSeat}号) ➔ 投给 {v.targetName} ({v.targetSeat}号)
+                              {v.voterName} ➔ 投给 {v.targetName}
                             </span>
                             <span className="history-voter-reason">“{v.reason}”</span>
                           </div>
@@ -868,7 +866,7 @@ ${personalFocus}${voteThinkingInstruction}
                 key={p.seatNumber}
                 data-seat={p.seatNumber}
                 className={`seat-pod ${p.isEliminated ? 'eliminated' : ''} ${isSpeakingNow ? 'active-speaker' : ''} ${isVotingPod ? 'active-voting-pod' : ''}`}
-                title={p.isAI ? `${p.name}（${p.title}）\n风格：${p.personality}${p.suspectFocus ? `\n排查侧重：${p.suspectFocus}` : ''}` : '5号：阿华（你 · 神探当事人）'}
+                title={p.isAI ? `${p.name}（${p.title}）\n风格：${p.personality}${p.suspectFocus ? `\n排查侧重：${p.suspectFocus}` : ''}` : '阿华（你 · 神探当事人）'}
               >
                 {/* 发言顺位角标 */}
                 {gameState.phase === 'speaking' && gameState.speakingOrder && !p.isEliminated && (
@@ -879,7 +877,7 @@ ${personalFocus}${voteThinkingInstruction}
 
                 <span className="seat-avatar">{p.avatarEmoji}</span>
                 <span className="seat-name">
-                  {p.seatNumber}号: {p.isAI ? p.name : `${p.name} (你)`}
+                  {p.isAI ? p.name : `${p.name} (你)`}
                 </span>
                 <span className="seat-role-badge">
                   {p.isEliminated ? `已出局 (${p.role === 'undercover' ? '卧底' : '平民'})` : p.title}
@@ -976,7 +974,7 @@ ${personalFocus}${voteThinkingInstruction}
                   <span className="order-num">#{idx + 1}</span>
                   <span className="order-avatar">{p?.avatarEmoji}</span>
                   <span className="order-name">
-                    {seatNum}号 {p?.isAI ? p.name : `${p?.name}(你)`}
+                    {p?.isAI ? p.name : `${p?.name}(你)`}
                   </span>
                   {isCurrent && <span className="order-badge-live">发言中</span>}
                   {isDone && <span className="order-badge-done">✓</span>}
@@ -1099,7 +1097,7 @@ ${personalFocus}${voteThinkingInstruction}
             ) : playerSeat.isEliminated ? (
               <div className="spectator-voting-bar">
                 <span>
-                  👻 <b>你已出局（观战视角）</b>：出局者不具备投票权。场上剩余 {alivePlayers.length} 位存活玩家（{alivePlayers.map(p => `${p.seatNumber}号【${p.name}】`).join('、')}）正在激烈推理公投！
+                  👻 <b>你已出局（观战视角）</b>：出局者不具备投票权。场上剩余 {alivePlayers.length} 位存活玩家（{alivePlayers.map(p => `【${p.name}】`).join('、')}）正在激烈推理公投！
                 </span>
                 <button
                   className="primary-btn spectator-vote-btn"
@@ -1146,7 +1144,7 @@ ${personalFocus}${voteThinkingInstruction}
             <h3>第 {gameState.round - 1} 轮投票与指控揭晓</h3>
             <p className="eliminated-announce">
               本轮公投得票最高出局的是：
-              <b>{gameState.lastEliminated?.seatNumber}号位【{gameState.lastEliminated?.name}】</b>！
+              <b>【{gameState.lastEliminated?.name}】</b>！
               <br />
               揭晓真实身份：
               <b className={gameState.lastEliminated?.role === 'undercover' ? 'undercover-tag' : 'civilian-tag'}>
@@ -1223,8 +1221,7 @@ ${personalFocus}${voteThinkingInstruction}
             <p>
               本局平民词是：【{gameState.wordPair[0]}】，卧底词是：【{gameState.wordPair[1]}】！
               真实卧底是：
-              {gameState.players.find(p => p.role === 'undercover')?.seatNumber}号位【
-              {gameState.players.find(p => p.role === 'undercover')?.name}】！
+              【{gameState.players.find(p => p.role === 'undercover')?.name}】！
             </p>
             <button className="primary-btn" onClick={handleRestart}>
               再来一局秒开推理 <ArrowRight size={15} />

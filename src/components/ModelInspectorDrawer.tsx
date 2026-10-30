@@ -207,6 +207,21 @@ export function ModelInspectorDrawer({
                       maxTokens: {activeLog.maxTokens}
                     </span>
                   )}
+                  {activeLog.temperature !== undefined && (
+                    <span className="meta-chip" title="采样温度 (Temperature)">
+                      T: {activeLog.temperature}
+                    </span>
+                  )}
+                  {activeLog.topP !== undefined && (
+                    <span className="meta-chip" title="核采样阈值 (Top-P)">
+                      top_p: {activeLog.topP}
+                    </span>
+                  )}
+                  {activeLog.topK !== undefined && (
+                    <span className="meta-chip" title="Top-K 候选池">
+                      top_k: {activeLog.topK}
+                    </span>
+                  )}
                 </div>
               </div>
 

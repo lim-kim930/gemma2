@@ -236,6 +236,9 @@ ${
         systemPrompt,
         prompt: `保安在对讲机里盘问你：“${questionText}”`,
         maxTokens: enableAiThinking ? 1024 : 256,
+        temperature: enableAiThinking ? 1.0 : 0.7,
+        topP: 0.95,
+        topK: 64,
         enableThinking: enableAiThinking,
         message: `访客正在回答对讲机…`,
         onToken: enableAiThinking

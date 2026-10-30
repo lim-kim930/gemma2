@@ -11,6 +11,9 @@ export interface ChatRequestOptions {
   enableThinking?: boolean;
   maxTokens?: number;
   temperature?: number;
+  topP?: number;
+  topK?: number;
+  seed?: number;
   message?: string;
   onToken?: (token: string) => void;
 }
@@ -31,6 +34,9 @@ export interface ModelCallLog {
   enableThinking?: boolean;
   maxTokens?: number;
   temperature?: number;
+  topP?: number;
+  topK?: number;
+  seed?: number;
   status: 'streaming' | 'success' | 'error' | 'cancelled';
   output: string;
   thinking?: string;
@@ -450,7 +456,10 @@ class GemmaModelBridge {
         prompt: options.prompt,
         enableThinking: options.enableThinking,
         maxTokens: options.maxTokens,
-        temperature: options.temperature,
+        temperature: options.temperature ?? (options.enableThinking ? 1.0 : 0.7),
+        topP: options.topP ?? 0.95,
+        topK: options.topK ?? 64,
+        seed: options.seed,
         status: 'streaming',
         output: '',
       });
@@ -472,6 +481,9 @@ class GemmaModelBridge {
           enableThinking: options.enableThinking,
           maxTokens: options.maxTokens,
           temperature: options.temperature,
+          topP: options.topP,
+          topK: options.topK,
+          seed: options.seed,
           message: options.message,
         });
       });

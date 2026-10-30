@@ -407,6 +407,38 @@ test('Game 3 Social Deduction: parseThoughtAndOutput extracts thought chain and 
   // Stream state 3: Speech ends with dangling </thought>
   const stream3 = extractStreamedThoughtAndSpeech('<thought>推演完毕</thought>那份浓缩的能量，才是真正的战斗力！</thought>');
   assert.equal(stream3.speech, '那份浓缩的能量，才是真正的战斗力！');
+
+  // 14. Model gets trapped in degenerate self-verification loop with English rule names (e.g. "no quotes", "no AI-speak")
+  const raw14 = `<thought>
+* Role: 阿强 (Aqiang).
+* Secret Word: 烩菜 (Stewed Vegetables/Dish).
+* Option 1: 闻起来特别香，那种浓郁的汤汁味很诱人。
+* Option 2: 吃的时候感觉特别扎实，很有饱腹感。
+* Let's use that.
+* "闻着挺浓郁的，吃起来感觉特别顶饱。"
+* Wait, I'll check the "no AI-speak" rule again.
+* "闻着挺浓郁的，吃起来感觉特别顶饱。"
+* Sounds like a normal guy.
+* Wait, I'll check the "no poetic" rule.
+* Good.
+* Wait, I'll check the "no repeating" rule.
+* Good.
+* Wait, I'll check the "no 烩菜" rule.
+* Good.
+* Wait, I'll check the "no quotes" rule.
+* Good.
+* Wait, I'll check the "no greeting" rule.
+* Good.
+</thought>`;
+  const res14 = parseThoughtAndOutput(raw14, {
+    secretWord: '烩菜',
+    wordPair: ['炖菜', '烩菜'],
+  });
+  assert.equal(
+    res14.output,
+    '闻着挺浓郁的，吃起来感觉特别顶饱。',
+    'Must extract the intended Chinese dialogue, rejecting "no greeting" / "no quotes" rule labels'
+  );
 });
 
 test('Model Inspector: extractThinkingAndSpeech correctly isolates thought channel from speech', () => {
@@ -576,7 +608,11 @@ test('Game 3 Social Deduction: AI script generator produces dynamic word pairs a
   assert.ok(promptData.prompt.includes('大厂加班夜'));
 
   // 6. Test generateUndercoverScript with mock LLM response
-  const mockChat = async () => ({ output: validJson, requestId: 'req_test_123' });
+  let passedSeed: number | undefined = undefined;
+  const mockChat = async (args: any) => {
+    passedSeed = args?.seed;
+    return { output: validJson, requestId: 'req_test_123' };
+  };
   let parsedCallbackCalled = false;
   let parsedRequestId = '';
   const scriptRes = await generateUndercoverScript(mockChat, '深夜便利店', (script, reqId) => {
@@ -587,6 +623,7 @@ test('Game 3 Social Deduction: AI script generator produces dynamic word pairs a
   assert.equal(scriptRes.wordPair[0], '关东煮');
   assert.equal(parsedCallbackCalled, true);
   assert.equal(parsedRequestId, 'req_test_123');
+  assert.ok(typeof passedSeed === 'number', 'generateUndercoverScript must supply dynamic random seed');
 
   // 7. Test generateUndercoverScript with broken output falls back to preset
   const brokenChat = async () => ({ output: '无法生成 JSON，发生了内部错误' });
