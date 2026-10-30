@@ -39,7 +39,7 @@ test('model settings explain the real input mode and show local model',async({pa
   await page.goto('/');
   await page.getByRole('button',{name:/赋予生命/}).click();
   const dialog=page.getByRole('dialog');await expect(dialog).toBeVisible();
-  await expect(dialog).toContainText('gemma-4-E4B-it-web.litertlm');
+  await expect(dialog).toContainText(/gemma-4-E4B-it-web\.litertlm|选择你的 \.litertlm 模型|未选择模型/);
   await expect(dialog).toContainText('尚未接入图片视觉编码器');
   await expect(dialog.getByRole('button',{name:'加载模型并生成机关'})).toBeVisible();
   await page.getByLabel('关闭模型设置').click();

@@ -12,6 +12,7 @@ import {
 import { useSharedGemma, extractThinkingAndSpeech } from '../../core/llm/modelBridge';
 import { loadLastSelectedModel } from '../../core/llm/modelStorage';
 import '../social-deduction/social-deduction.css';
+import '../social-deduction/immersive-scenes.css';
 
 export interface DoppelgangerBoothProps {
   hasModel?: boolean;
@@ -50,7 +51,7 @@ export function DoppelgangerBooth({ hasModel = false, onOpenModel }: Doppelgange
   // 1. 严格模型门禁：未加载本地 Gemma 模型直接阻断，引导一键加载或打开配置
   if (!loaded) {
     return (
-      <div className="undercover-board">
+      <div className="undercover-board immersive-scene scene-doppelganger scene-gate">
         <div className="undercover-top-status">
           <div>
             <h3>门禁安检室 · 《伪人公寓安检员》</h3>
@@ -305,7 +306,7 @@ ${
   };
 
   return (
-    <div className="booth-container">
+    <div className="booth-container immersive-scene scene-doppelganger">
       {/* 左侧：残缺的《大楼住户登记册》 */}
       <div className="registry-book-panel">
         <div className="book-title">

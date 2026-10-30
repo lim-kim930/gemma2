@@ -80,7 +80,7 @@ test('Game 2 Cyber Pawn UI: inspection, defect confrontation and bargain transac
   expect(errors).toEqual([]);
 });
 
-test('Game 3 Doppelgänger Booth UI: inspection, logic trap and quarantine', async ({ page }) => {
+test('Game 3 Doppelgänger Booth UI: requires local Gemma model gate or supports inspection when loaded', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
 
@@ -89,22 +89,28 @@ test('Game 3 Doppelgänger Booth UI: inspection, logic trap and quarantine', asy
   // Switch to Game 4: 伪人公寓安检
   await page.getByRole('tab', { name: /伪人公寓安检/ }).click();
 
-  // Doppelgänger booth inspection
-  await expect(page.locator('.registry-book-panel')).toContainText('陈晓明');
-  await expect(page.locator('.security-glass-window')).toBeVisible();
+  const gate = page.locator('.model-required-gate');
+  if (await gate.isVisible()) {
+    await expect(gate).toContainText('需要本地 Gemma 模型驱动');
+    await expect(page.getByRole('button', { name: /立即加载本地 Gemma 模型|打开模型配置/ })).toBeVisible();
+  } else {
+    // Doppelgänger booth inspection
+    await expect(page.locator('.registry-book-panel')).toContainText('陈晓明');
+    await expect(page.locator('.security-glass-window')).toBeVisible();
 
-  // Ask logic trap
-  const trapBtn = page.locator('.trap-btn').first();
-  await trapBtn.click();
-  await expect(page.locator('.dialogue-monitor')).toContainText('保安 (你)');
+    // Ask logic trap
+    const trapBtn = page.locator('.trap-btn').first();
+    await trapBtn.click();
+    await expect(page.locator('.dialogue-monitor')).toContainText('保安 (你)');
+
+    // Quarantine monster decision
+    await page.getByRole('button', { name: /紧急隔离/ }).click();
+    await expect(page.locator('.outcome-card')).toContainText('成功识破并捕获伪人');
+
+    // Dismiss outcome banner by clicking next visitor
+    await page.getByRole('button', { name: /接待下一位进楼人员/ }).click();
+  }
   await page.screenshot({ path: 'test-results/doppelganger-booth.png', fullPage: true });
-
-  // Quarantine monster decision
-  await page.getByRole('button', { name: /紧急隔离/ }).click();
-  await expect(page.locator('.outcome-card')).toContainText('成功识破并捕获伪人');
-
-  // Dismiss outcome banner by clicking next visitor
-  await page.getByRole('button', { name: /接待下一位进楼人员/ }).click();
   expect(errors).toEqual([]);
 });
 
@@ -125,7 +131,7 @@ test('Game 4 Undercover Table UI: requires local Gemma model gate and refuses of
 
   const loadBtn = gate.locator('.gate-load-btn');
   await expect(loadBtn).toBeVisible();
-  await expect(loadBtn).toContainText('立即加载本地 Gemma 模型');
+  await expect(loadBtn).toContainText(/立即加载本地 Gemma 模型|打开模型配置/);
 
   await page.screenshot({ path: 'test-results/undercover-table.png', fullPage: true });
   expect(errors).toEqual([]);

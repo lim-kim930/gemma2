@@ -1,0 +1,345 @@
+/* Keep scene assets in Vite's graph so deployed subpaths resolve correctly. */
+.scene-undercover {
+  --scene-image: url('../../assets/scenes/undercover-room-v1.png');
+  --scene-border: rgba(217, 177, 119, 0.3);
+  --scene-panel: rgba(25, 20, 16, 0.88);
+}
+
+.scene-doppelganger {
+  --scene-image: url('../../assets/scenes/doppelganger-booth-v1.png');
+  --scene-border: rgba(176, 194, 154, 0.3);
+  --scene-panel: rgba(13, 23, 19, 0.88);
+}
+
+.undercover-board.immersive-scene,
+.booth-container.immersive-scene {
+  background-color: #151b16;
+  background-image: linear-gradient(180deg, rgba(5, 9, 7, 0.22), rgba(5, 9, 7, 0.08) 50%, rgba(5, 9, 7, 0.5)), var(--scene-image);
+  background-position: center;
+  background-size: cover;
+  background-repeat: no-repeat;
+  border: 1px solid var(--scene-border);
+  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.35);
+}
+
+.immersive-scene .undercover-top-status,
+.immersive-scene .undercover-action-deck,
+.immersive-scene .gate-card,
+.immersive-scene .registry-book-panel,
+.immersive-scene .booth-control-levers {
+  background: var(--scene-panel);
+  border: 1px solid var(--scene-border);
+  border-radius: 10px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.22);
+}
+
+.immersive-scene .undercover-top-status {
+  padding: 14px 18px;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.immersive-scene .undercover-top-status h3 {
+  margin: 0 0 5px;
+  color: #fff3dc;
+}
+
+.immersive-scene .undercover-top-status small {
+  color: #d2caba;
+  line-height: 1.6;
+}
+
+.immersive-scene .secret-word-card {
+  background: rgba(55, 40, 24, 0.94);
+  border-color: rgba(229, 189, 125, 0.45);
+}
+
+.scene-gate .model-required-gate {
+  flex: 1;
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+.scene-gate .gate-card {
+  width: 100%;
+  box-sizing: border-box;
+}
+
+/* Leave the middle of the table visible between the other seats and the player. */
+.scene-undercover .round-table-arena {
+  flex: 1 0 auto;
+  min-height: 420px;
+  padding: 150px 0 20px;
+}
+
+.scene-undercover .seats-circle-wrap {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  align-items: start;
+  justify-items: center;
+  gap: 112px 32px;
+  max-width: 1400px;
+  width: 100%;
+}
+
+@media (min-width: 1101px) {
+  .scene-undercover .seats-circle-wrap {
+    grid-template-columns: repeat(4, 190px);
+    justify-content: space-between;
+    width: calc(100% + 36px);
+    max-width: 1436px;
+    flex-shrink: 0;
+  }
+}
+
+.scene-undercover .seat-pod {
+  width: 100%;
+  max-width: 190px;
+  min-width: 0;
+  box-sizing: border-box;
+  background: rgba(24, 21, 18, 0.86);
+  border-color: rgba(217, 177, 119, 0.4);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.32);
+}
+
+.scene-undercover .seat-pod[data-seat='5'] {
+  grid-column: 2 / 4;
+  grid-row: 2;
+  border-color: rgba(242, 199, 127, 0.65);
+}
+
+@media (min-width: 701px) {
+  .scene-undercover .seat-pod[data-seat='1'],
+  .scene-undercover .seat-pod[data-seat='4'] {
+    margin-top: clamp(24px, 2.8vw, 40px);
+  }
+}
+
+.scene-undercover .seat-pod.active-speaker {
+  border-color: #fbbf24;
+  box-shadow: 0 0 22px rgba(251, 191, 36, 0.45);
+}
+
+.scene-undercover .speech-bubble-pop {
+  box-sizing: border-box;
+  overflow-wrap: anywhere;
+  background: #f3ead9;
+}
+
+.scene-undercover .undercover-action-deck {
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+/* The hallway remains visible through the inspection window. */
+.booth-container.scene-doppelganger {
+  grid-template-columns: minmax(240px, 300px) minmax(0, 1fr) minmax(260px, 300px);
+  gap: 20px;
+}
+
+.scene-doppelganger .booth-peephole-zone {
+  min-width: 0;
+  background: transparent;
+  border-color: rgba(176, 194, 154, 0.22);
+  padding: 14px;
+}
+
+.scene-doppelganger .security-glass-window {
+  flex: 1;
+  min-height: 250px;
+  background: rgba(10, 22, 18, 0.08);
+  border-color: rgba(192, 207, 179, 0.4);
+  box-shadow: inset 0 0 24px rgba(0, 0, 0, 0.25);
+}
+
+.scene-doppelganger .dialogue-monitor,
+.scene-doppelganger .patience-bar-container {
+  background: rgba(9, 20, 15, 0.92);
+  border-color: var(--scene-border);
+}
+
+.scene-doppelganger .dialogue-monitor {
+  flex: 0 1 auto;
+}
+
+.scene-doppelganger .record-card,
+.scene-doppelganger .trap-btn-enhanced {
+  background: rgba(19, 33, 25, 0.88);
+}
+
+.scene-doppelganger .record-card,
+.scene-doppelganger .trap-btn-enhanced,
+.scene-doppelganger .monitor-line {
+  overflow-wrap: anywhere;
+}
+
+.immersive-scene .intercom-input-bar input,
+.immersive-scene .player-speech-form input {
+  min-width: 0;
+}
+
+/* Only these two games use the dark frame; switching games restores the paper UI. */
+body:has(.app-shell[data-scene='doppelganger']) {
+  background: #141a16;
+}
+
+.app-shell[data-scene] {
+  min-height: 100vh;
+  background: #141a16;
+}
+
+.app-shell[data-scene] .topbar {
+  border-color: #344035;
+}
+
+.app-shell[data-scene] .brand,
+.app-shell[data-scene] .nav-link {
+  color: #e8e5d9;
+}
+
+.app-shell[data-scene] .brand small {
+  color: #b1b7a7;
+}
+
+.app-shell[data-scene] .alpha-tag,
+.app-shell[data-scene] .model-pill,
+.app-shell[data-scene] .inspector-pill {
+  background: #222d24;
+  border-color: #42503d;
+  color: #dedfce;
+}
+
+.app-shell[data-scene] .main-game-switcher {
+  background: #1b251d;
+  border-color: #354332;
+}
+
+.app-shell[data-scene] .game-nav-tab {
+  color: #bdc7b6;
+}
+
+.app-shell[data-scene] .game-nav-tab:hover,
+.app-shell[data-scene] .game-nav-tab.active {
+  background: #34402d;
+  color: #ffe0a0;
+}
+
+@media (max-width: 1100px) {
+  .booth-container.scene-doppelganger {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .scene-doppelganger .registry-book-panel {
+    max-height: 300px;
+    height: auto;
+  }
+
+  .scene-doppelganger .booth-peephole-zone {
+    grid-row: 1;
+    height: auto;
+  }
+
+  .scene-doppelganger .security-glass-window {
+    flex: none;
+    height: 300px;
+  }
+
+  .scene-doppelganger .dialogue-monitor {
+    max-height: 300px;
+  }
+}
+
+@media (max-width: 700px) {
+  .app-shell[data-scene] .game-switch-tag {
+    display: none !important;
+  }
+
+  .app-shell[data-scene] .topbar nav {
+    gap: 8px;
+  }
+
+  .app-shell[data-scene] .brand {
+    gap: 8px;
+    white-space: nowrap;
+  }
+
+  .app-shell[data-scene] .inspector-pill {
+    padding: 8px;
+  }
+
+  .app-shell[data-scene] .inspector-pill > span {
+    display: none;
+  }
+
+  .app-shell[data-scene] .model-pill > span:nth-child(2) {
+    white-space: nowrap;
+  }
+
+  .undercover-board.immersive-scene,
+  .booth-container.immersive-scene {
+    padding: 14px;
+    background-size: auto 760px;
+    background-position: center top;
+  }
+
+  .immersive-scene .undercover-top-status {
+    padding: 12px;
+  }
+
+  .scene-gate .model-required-gate {
+    padding: 40px 0;
+  }
+
+  .scene-gate .gate-card {
+    padding: 24px 18px;
+  }
+
+  .scene-gate .gate-load-btn {
+    max-width: 100%;
+    justify-content: center;
+    white-space: normal;
+  }
+
+  .scene-undercover .round-table-arena {
+    min-height: 0;
+    padding: 32px 0;
+  }
+
+  .scene-undercover .seats-circle-wrap {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 20px;
+  }
+
+  .scene-undercover .seat-pod[data-seat='5'] {
+    grid-column: 1 / -1;
+    grid-row: 3;
+  }
+
+  .scene-undercover .lobby-deck,
+  .scene-undercover .spectator-voting-bar,
+  .scene-undercover .player-speech-form {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 12px;
+  }
+
+  .scene-undercover .player-speech-form,
+  .scene-undercover .voting-instruction,
+  .scene-undercover .ai-waiting-indicator {
+    width: 100%;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .scene-undercover .secret-word-card {
+    flex-wrap: wrap;
+  }
+
+  .scene-undercover .progress-deck-header {
+    flex-wrap: wrap;
+  }
+
+  .scene-doppelganger .booth-control-levers {
+    padding: 12px;
+  }
+}

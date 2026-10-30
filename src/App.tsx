@@ -245,7 +245,10 @@ export function App() {
       : '连接本地模型';
 
   return (
-    <div className="app-shell">
+    <div
+      className="app-shell"
+      data-scene={activeGame === 'undercover' || activeGame === 'doppelganger' ? activeGame : undefined}
+    >
       <header className="topbar">
         <div className="brand-container" ref={brandRef}>
           <button

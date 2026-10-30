@@ -1,10 +1,23 @@
 import { useState, useEffect, useRef } from 'react';
-import { Eye, EyeOff, RotateCcw, ArrowRight, Vote, BookOpen, ChevronDown, ChevronUp, Zap, Play, LoaderCircle, RefreshCw, Brain, X, Check, Upload, Settings } from 'lucide-react';
-import type { UndercoverState, SeatPlayer, SpeechEntry, VoteDetail } from './types';
-import { initUndercoverGame, formatGameHistoryPrompt, resolveVoting, parseThoughtAndOutput, extractStreamedThoughtAndSpeech } from './undercover';
+import { Eye, EyeOff, RotateCcw, ArrowRight, Vote, BookOpen, ChevronDown, ChevronUp, Zap, Play, LoaderCircle, RefreshCw, Brain, X, Check, Upload, Settings, Sparkles, Dices, Palette } from 'lucide-react';
+import type { UndercoverState, SeatPlayer, SpeechEntry, VoteDetail, UndercoverScript } from './types';
+import {
+  initUndercoverGame,
+  initUndercoverGameFromScript,
+  generateUndercoverScript,
+  getClockwiseSpeakingOrder,
+  generateRandomSpeakingOrder,
+  PRESET_SCRIPTS,
+  formatGameHistoryPrompt,
+  resolveVoting,
+  parseThoughtAndOutput,
+  extractStreamedThoughtAndSpeech,
+} from './undercover';
 import { useSharedGemma, gemmaBridge } from '../../core/llm/modelBridge';
 import { loadLastSelectedModel } from '../../core/llm/modelStorage';
 import '../social-deduction/social-deduction.css';
+import '../social-deduction/immersive-scenes.css';
+import './undercover-theme.css';
 
 export interface UndercoverTableProps {
   hasModel?: boolean;
@@ -22,6 +35,14 @@ export function UndercoverTable({ hasModel = false, onOpenModel }: UndercoverTab
   const [streamedText, setStreamedText] = useState('');
   const [streamedThinking, setStreamedThinking] = useState('');
   const [enableAiThinking, setEnableAiThinking] = useState(true);
+
+  // AI 剧本工坊状态（动态出题 & NPC捏人）
+  const [showScriptWorkshop, setShowScriptWorkshop] = useState(false);
+  const [isGeneratingScript, setIsGeneratingScript] = useState(false);
+  const [generatingStep, setGeneratingStep] = useState<number>(1);
+  const [selectedThemeIdea, setSelectedThemeIdea] = useState<string>('深夜便利店');
+  const [customThemeInput, setCustomThemeInput] = useState<string>('');
+  const [scriptNotice, setScriptNotice] = useState<string | null>(null);
 
   useEffect(() => {
     setInternalHasModel(hasModel);
@@ -55,7 +76,10 @@ export function UndercoverTable({ hasModel = false, onOpenModel }: UndercoverTab
 
   const playerSeat = gameState.players.find(p => !p.isAI)!;
   const alivePlayers = gameState.players.filter(p => !p.isEliminated);
-  const currentSpeaker = alivePlayers[gameState.currentSpeakerIndex];
+  const currentSpeakerSeat = gameState.speakingOrder && gameState.speakingOrder.length === alivePlayers.length
+    ? gameState.speakingOrder[gameState.currentSpeakerIndex]
+    : alivePlayers[gameState.currentSpeakerIndex]?.seatNumber;
+  const currentSpeaker = gameState.players.find(p => p.seatNumber === currentSpeakerSeat);
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -238,8 +262,9 @@ ${myHistoryContext}
             thinking: thought,
           },
         ];
+        const totalSpeakers = prev.speakingOrder?.length || alivePlayers.length;
         const nextSpeakerIndex = prev.currentSpeakerIndex + 1;
-        const isEndOfRound = nextSpeakerIndex >= alivePlayers.length;
+        const isEndOfRound = nextSpeakerIndex >= totalSpeakers;
 
         return {
           ...prev,
@@ -264,14 +289,76 @@ ${myHistoryContext}
     setIsVoting(false);
     setVotingProgress(null);
     setAiError(null);
-    const fresh = initUndercoverGame();
-    setGameState({
-      ...fresh,
-      phase: 'speaking',
-      round: 1,
-      currentSpeakerIndex: 0,
+    setGameState(prev => {
+      const aliveSeats = prev.players.filter(p => !p.isEliminated).map(p => p.seatNumber);
+      const startSeat = (prev.firstSpeakerSeat && aliveSeats.includes(prev.firstSpeakerSeat))
+        ? prev.firstSpeakerSeat
+        : aliveSeats[Math.floor(Math.random() * aliveSeats.length)];
+      const order = getClockwiseSpeakingOrder(aliveSeats, startSeat);
+      return {
+        ...prev,
+        phase: 'speaking',
+        round: 1,
+        currentSpeakerIndex: 0,
+        firstSpeakerSeat: startSeat,
+        speakingOrder: order,
+      };
     });
     setShowSecretWord(false);
+  };
+
+  const handleGenerateAiScript = async (themeIdea?: string) => {
+    setIsGeneratingScript(true);
+    setGeneratingStep(1);
+
+    const stepTimer = setTimeout(() => {
+      setGeneratingStep(2);
+    }, 1500);
+
+    try {
+      const script = await generateUndercoverScript(chat, themeIdea);
+      clearTimeout(stepTimer);
+      setGeneratingStep(3);
+      await new Promise(r => setTimeout(r, 600));
+
+      activeTurnRef.current = null;
+      setStreamedText('');
+      setStreamedThinking('');
+      setIsAiGenerating(false);
+      setIsVoting(false);
+      setVotingProgress(null);
+      setAiError(null);
+      setShowSecretWord(false);
+
+      const fresh = initUndercoverGameFromScript(script);
+      setGameState(fresh);
+      setShowScriptWorkshop(false);
+      setScriptNotice(`🎭 本场剧本已由 AI 编排就绪：【${script.theme}】！同桌 4 位个性鲜明的 NPC 玩家已入座，密函已封存。`);
+      setTimeout(() => setScriptNotice(null), 8000);
+    } catch (err) {
+      console.error('Failed to generate AI script:', err);
+      setScriptNotice('⚠️ 生成剧本遇到异常，已自动切换为精选剧本。');
+    } finally {
+      setIsGeneratingScript(false);
+      setGeneratingStep(1);
+    }
+  };
+
+  const handleApplyPresetScript = (preset: UndercoverScript) => {
+    activeTurnRef.current = null;
+    setStreamedText('');
+    setStreamedThinking('');
+    setIsAiGenerating(false);
+    setIsVoting(false);
+    setVotingProgress(null);
+    setAiError(null);
+    setShowSecretWord(false);
+
+    const fresh = initUndercoverGameFromScript(preset);
+    setGameState(fresh);
+    setShowScriptWorkshop(false);
+    setScriptNotice(`✨ 已载入剧本：【${preset.theme}】！同桌玩家已入座，密函已封存。`);
+    setTimeout(() => setScriptNotice(null), 6000);
   };
 
   const handleRetryAiTurn = () => {
@@ -295,8 +382,9 @@ ${myHistoryContext}
           round: prev.round,
         },
       ];
+      const totalSpeakers = prev.speakingOrder?.length || alivePlayers.length;
       const nextSpeakerIndex = prev.currentSpeakerIndex + 1;
-      const isEndOfRound = nextSpeakerIndex >= alivePlayers.length;
+      const isEndOfRound = nextSpeakerIndex >= totalSpeakers;
 
       return {
         ...prev,
@@ -355,10 +443,10 @@ ${myHistoryContext}
         const suspectFocusMap: Record<number, string> = {
           1: '重点排查【日常外观与物理特征】：对比存活候选人，谁对该事物的外观、质感或常见状态的描述和你的词最矛盾？',
           2: '重点排查【生活场景与使用场合】：对比存活候选人，谁说的使用场景或出现频率最脱离现实生活常理？',
-          4: '重点排查【购买渠道与过日子常识】：对比存活候选人，谁描述的日常价格、购买途径或生活用法最反常？',
-          5: '重点排查【气味口感与真实体验】：对比存活候选人，谁描述的味道、感官或实际体验和大家出入最大？',
+          3: '重点排查【购买渠道与过日子常识】：对比存活候选人，谁描述的日常价格、购买途径或生活用法最反常？',
+          4: '重点排查【气味口感与真实体验】：对比存活候选人，谁描述的味道、感官或实际体验和大家出入最大？',
         };
-        const personalFocus = suspectFocusMap[p.seatNumber] || '对比所有候选人的描述，找出与你的秘密词生活常识冲突最大的一位。';
+        const personalFocus = p.suspectFocus || suspectFocusMap[p.seatNumber] || '对比所有候选人的描述，找出与你的秘密词生活常识冲突最大的一位。';
 
         const systemPrompt = `你正在参与5人桌游《谁是卧底》。你是${p.seatNumber}号【${p.name}】（风格：${p.personality}）。
 你的秘密词是【${p.word}】。
@@ -484,7 +572,7 @@ ${personalFocus}${voteThinkingInstruction}
   // 没模型就直接不给玩
   if (!loaded) {
     return (
-      <div className="undercover-board">
+      <div className="undercover-board immersive-scene scene-undercover scene-gate">
         <div className="undercover-top-status">
           <div>
             <h3>5 人桌单机局 · 《谁是卧底》</h3>
@@ -558,11 +646,18 @@ ${personalFocus}${voteThinkingInstruction}
   }
 
   return (
-    <div className="undercover-board">
+    <div className="undercover-board immersive-scene scene-undercover">
       {/* 顶部状态与秘密底牌 */}
       <div className="undercover-top-status">
         <div>
-          <h3>5 人桌单机局 · 《谁是卧底》</h3>
+          <h3>
+            5 人桌单机局 · 《谁是卧底》
+            {gameState.theme && (
+              <span className="undercover-theme-pill">
+                🎭 剧本：{gameState.theme}
+              </span>
+            )}
+          </h3>
           <small>
             {gameState.phase === 'ready'
               ? '4 位独特性格 AI + 1 位神探玩家你 · 等待开局发牌'
@@ -571,6 +666,16 @@ ${personalFocus}${voteThinkingInstruction}
         </div>
 
         <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
+          <button
+            className="secondary-btn"
+            style={{ fontSize: '11px', padding: '6px 12px', height: 'auto', color: '#eed4a8', borderColor: '#765538' }}
+            onClick={() => setShowScriptWorkshop(true)}
+            title="让 AI 现场出题并捏造 4 位个性 NPC，或切换不同情境剧本"
+          >
+            <Sparkles size={13} style={{ color: '#ddb37c' }} />
+            <span>AI 剧本工坊</span>
+          </button>
+
           <button
             className={`secondary-btn thinking-toggle-pill ${enableAiThinking ? 'active' : ''}`}
             style={{ fontSize: '11px', padding: '6px 10px', height: 'auto' }}
@@ -593,7 +698,7 @@ ${personalFocus}${voteThinkingInstruction}
           <div className="secret-word-card">
             <span>你的专属秘密词:</span>
             {gameState.phase === 'ready' ? (
-              <b style={{ color: '#94a3b8' }}>【 等待开局发牌 】</b>
+              <b className="secret-word-waiting">【 等待开局发牌 】</b>
             ) : showSecretWord ? (
               <b>【{playerSeat.word}】</b>
             ) : (
@@ -610,6 +715,20 @@ ${personalFocus}${voteThinkingInstruction}
           </div>
         </div>
       </div>
+
+      {/* 剧本切换/就绪动态通知 */}
+      {scriptNotice && (
+        <div className="script-notice-banner">
+          <span>{scriptNotice}</span>
+          <button
+            className="icon-button"
+            onClick={() => setScriptNotice(null)}
+            style={{ padding: '2px', height: 'auto' }}
+          >
+            <X size={13} />
+          </button>
+        </div>
+      )}
 
       {/* 全场对局回顾看板 (发言实录 & 投票指控) */}
       {showHistoryPanel && (
@@ -739,8 +858,17 @@ ${personalFocus}${voteThinkingInstruction}
             return (
               <div
                 key={p.seatNumber}
+                data-seat={p.seatNumber}
                 className={`seat-pod ${p.isEliminated ? 'eliminated' : ''} ${isSpeakingNow ? 'active-speaker' : ''} ${isVotingPod ? 'active-voting-pod' : ''}`}
+                title={p.isAI ? `${p.name}（${p.title}）\n风格：${p.personality}${p.suspectFocus ? `\n排查侧重：${p.suspectFocus}` : ''}` : '5号：阿华（你 · 神探当事人）'}
               >
+                {/* 发言顺位角标 */}
+                {gameState.phase === 'speaking' && gameState.speakingOrder && !p.isEliminated && (
+                  <span className={`seat-order-pill ${isSpeakingNow ? 'active' : ''}`} title={`本轮第 ${gameState.speakingOrder.indexOf(p.seatNumber) + 1} 位发言`}>
+                    #{gameState.speakingOrder.indexOf(p.seatNumber) + 1}
+                  </span>
+                )}
+
                 <span className="seat-avatar">{p.avatarEmoji}</span>
                 <span className="seat-name">
                   {p.seatNumber}号: {p.isAI ? p.name : `${p.name} (你)`}
@@ -773,7 +901,7 @@ ${personalFocus}${voteThinkingInstruction}
 
                 {/* 实时发言气泡或准备状态 */}
                 {gameState.phase === 'ready' ? (
-                  <div className="speech-bubble-pop" style={{ color: '#94a3b8', fontStyle: 'italic' }}>
+                  <div className="speech-bubble-pop speech-ready">
                     准备就绪
                   </div>
                 ) : (lastSpeech || (isSpeakingNow && streamedText)) ? (
@@ -813,17 +941,70 @@ ${personalFocus}${voteThinkingInstruction}
         </div>
       </div>
 
+      {/* 发言顺位与接棒指示器（随机起始顺时针环形流转） */}
+      {gameState.phase === 'speaking' && gameState.speakingOrder && gameState.speakingOrder.length > 0 && (
+        <div className="speaking-order-tracker">
+          <div className="order-tracker-header">
+            <span className="order-tracker-title">
+              <Dices size={13} style={{ color: '#ddb37c' }} />
+              <span>
+                第 {gameState.round} 轮发言顺位（🎲 随机首发：<b>{gameState.players.find(p => p.seatNumber === gameState.speakingOrder![0])?.name}</b>）
+              </span>
+            </span>
+            <span className="order-tracker-progress">
+              进度：<b>{gameState.currentSpeakerIndex + 1}</b> / {gameState.speakingOrder.length} 人
+            </span>
+          </div>
+          <div className="order-chips-strip">
+            {gameState.speakingOrder.map((seatNum, idx) => {
+              const p = gameState.players.find(pl => pl.seatNumber === seatNum);
+              const isCurrent = idx === gameState.currentSpeakerIndex;
+              const isDone = idx < gameState.currentSpeakerIndex;
+              return (
+                <div
+                  key={seatNum}
+                  className={`order-chip ${isCurrent ? 'current' : isDone ? 'done' : 'waiting'}`}
+                >
+                  <span className="order-num">#{idx + 1}</span>
+                  <span className="order-avatar">{p?.avatarEmoji}</span>
+                  <span className="order-name">
+                    {seatNum}号 {p?.isAI ? p.name : `${p?.name}(你)`}
+                  </span>
+                  {isCurrent && <span className="order-badge-live">发言中</span>}
+                  {isDone && <span className="order-badge-done">✓</span>}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
       {/* 底部操作与发言栏 */}
       <div className="undercover-action-deck">
         {gameState.phase === 'ready' ? (
           <div className="lobby-deck">
             <div className="lobby-intro">
-              <span>🎮 Gemma WebGPU 已就绪 · 5人局等待开局</span>
-              <small>由本地大模型全程实时推演 · 纯纯考验逻辑与微表情心理战</small>
+              <span>
+                🎮 {gameState.theme ? `当前剧本：【${gameState.theme}】` : '经典模式 · 5人局等待开局'}
+              </span>
+              <small>
+                {gameState.theme
+                  ? `同桌玩家：${gameState.players.filter(p => p.isAI).map(p => `${p.avatarEmoji} ${p.name}(${p.title})`).join('、')}`
+                  : '由本地大模型全程实时推演 · 纯纯考验逻辑与微表情心理战'}
+              </small>
             </div>
-            <button className="primary-btn start-game-btn" onClick={handleStartGame}>
-              <Play size={16} /> 开始游戏 · 抽取词汇并入座开局
-            </button>
+            <div style={{ display: 'flex', gap: '10px', alignItems: 'center', flexWrap: 'wrap' }}>
+              <button
+                className="secondary-btn"
+                style={{ color: '#eed4a8', borderColor: '#765538', padding: '8px 14px', fontSize: '13px' }}
+                onClick={() => setShowScriptWorkshop(true)}
+              >
+                <Sparkles size={14} style={{ color: '#ddb37c' }} /> 🎭 AI 剧本工坊 (出题 & 捏人)
+              </button>
+              <button className="primary-btn start-game-btn" onClick={handleStartGame}>
+                <Play size={16} /> 开始游戏 · 入座发牌
+              </button>
+            </div>
           </div>
         ) : gameState.phase === 'speaking' && currentSpeaker && !currentSpeaker.isAI ? (
           <div className="player-speech-form">
@@ -931,9 +1112,21 @@ ${personalFocus}${voteThinkingInstruction}
         ) : null}
 
         {gameState.phase !== 'ready' && (
-          <button className="secondary-btn" onClick={handleRestart}>
-            <RotateCcw size={14} /> 换一组词重新开局
-          </button>
+          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+            <button className="secondary-btn" onClick={handleRestart}>
+              <RotateCcw size={14} /> 换一组词重新开局
+            </button>
+            <button
+              className="secondary-btn"
+              style={{ color: '#eed4a8', borderColor: '#765538' }}
+              onClick={() => {
+                handleRestart();
+                setShowScriptWorkshop(true);
+              }}
+            >
+              <Sparkles size={14} style={{ color: '#ddb37c' }} /> 🎭 AI 剧本工坊 (换新主题 & 捏人)
+            </button>
+          </div>
         )}
       </div>
 
@@ -983,10 +1176,20 @@ ${personalFocus}${voteThinkingInstruction}
             <button
               className="primary-btn"
               onClick={() => {
-                setGameState(prev => ({
-                  ...prev,
-                  phase: prev.winner ? 'game_over' : 'speaking',
-                }));
+                setGameState(prev => {
+                  if (prev.winner) {
+                    return { ...prev, phase: 'game_over' };
+                  }
+                  const remainingAliveSeats = prev.players.filter(p => !p.isEliminated).map(p => p.seatNumber);
+                  const nextOrder = getClockwiseSpeakingOrder(remainingAliveSeats, prev.firstSpeakerSeat);
+                  return {
+                    ...prev,
+                    phase: 'speaking',
+                    currentSpeakerIndex: 0,
+                    firstSpeakerSeat: prev.firstSpeakerSeat,
+                    speakingOrder: nextOrder,
+                  };
+                });
               }}
             >
               {gameState.winner ? (
@@ -1030,8 +1233,8 @@ ${personalFocus}${voteThinkingInstruction}
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                 <span className="brain-badge"><Brain size={18} /></span>
                 <div>
-                  <h4 style={{ margin: 0, fontSize: '14px', color: '#f1f5f9' }}>{activeThinkingModal.title}</h4>
-                  <small style={{ color: '#94a3b8', fontSize: '11px' }}>{activeThinkingModal.subtitle}</small>
+                  <h4 style={{ margin: 0, fontSize: '14px' }}>{activeThinkingModal.title}</h4>
+                  <small style={{ fontSize: '11px' }}>{activeThinkingModal.subtitle}</small>
                 </div>
               </div>
               <button className="icon-button" onClick={() => setActiveThinkingModal(null)}>
@@ -1046,12 +1249,154 @@ ${personalFocus}${voteThinkingInstruction}
             </div>
 
             <div className="thinking-modal-footer">
-              <span style={{ fontSize: '11px', color: '#64748b' }}>
+              <span style={{ fontSize: '11px' }}>
                 💡 此为本地 Gemma 大模型实时生成的未公开心路推演链（Thinking Chain）
               </span>
               <button className="secondary-btn" onClick={() => setActiveThinkingModal(null)} style={{ padding: '6px 14px', fontSize: '12px' }}>
                 关闭
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 🎭 AI 剧本工坊弹窗 (动态出题 & NPC捏人) */}
+      {showScriptWorkshop && (
+        <div className="script-workshop-modal" onClick={() => !isGeneratingScript && setShowScriptWorkshop(false)}>
+          <div className="workshop-card" onClick={e => e.stopPropagation()}>
+            <div className="workshop-header">
+              <div className="workshop-title-row">
+                <Sparkles size={18} style={{ color: '#ddb37c' }} />
+                <h3>AI 剧本工坊 · 动态出题与 NPC 捏人</h3>
+              </div>
+              <button
+                className="icon-button"
+                disabled={isGeneratingScript}
+                onClick={() => setShowScriptWorkshop(false)}
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <div className="workshop-body">
+              {isGeneratingScript ? (
+                <div className="workshop-generating-view">
+                  <span className="generating-director-icon">🎭</span>
+                  <h4>AI 导演正在编排本场专属剧本…</h4>
+                  <div className="generating-steps-list">
+                    <div className={`generating-step-item ${generatingStep === 1 ? 'active' : generatingStep > 1 ? 'done' : ''}`}>
+                      {generatingStep > 1 ? <Check size={14} /> : <LoaderCircle size={14} className="spin" />}
+                      <span>1. 构思双生词对（遵循同一大类、严禁同义词、高度迷惑性）</span>
+                    </div>
+                    <div className={`generating-step-item ${generatingStep === 2 ? 'active' : generatingStep > 2 ? 'done' : ''}`}>
+                      {generatingStep > 2 ? <Check size={14} /> : generatingStep === 2 ? <LoaderCircle size={14} className="spin" /> : <div style={{ width: 14 }} />}
+                      <span>2. 捏造 4 位同桌 NPC 角色（定制性格大白话、职业背景与排查视角）</span>
+                    </div>
+                    <div className={`generating-step-item ${generatingStep === 3 ? 'active done' : ''}`}>
+                      {generatingStep === 3 ? <Check size={14} /> : <div style={{ width: 14 }} />}
+                      <span>3. 密函封存入座，准备发牌！</span>
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <>
+                  {/* Section 1: AI 现场生成 */}
+                  <div className="workshop-section">
+                    <div className="workshop-section-title">
+                      <Sparkles size={14} />
+                      <span>由本地 Gemma 大模型现场编排剧本 (现场出题 & 捏人)</span>
+                    </div>
+                    <p style={{ fontSize: '12px', color: 'var(--uc-muted)', margin: 0 }}>
+                      选择或输入一个情境主题，本地模型将围绕该情境为你生成一组平衡的生活词对，并定制 4 位各具独特生活视角与排查侧重的 NPC 同桌玩家！
+                    </p>
+
+                    <div className="workshop-theme-chips">
+                      {[
+                        '深夜便利店 🏪',
+                        '大厂加班夜 ☕',
+                        '江湖客栈 🍶',
+                        '健身房体测 🏋️',
+                        '早市烟火气 🥢',
+                        '怀旧童年 🪀',
+                        '大学自习室 📚',
+                        '医院值班 🩺',
+                        '赛博太空站 🚀',
+                        '猫咪咖啡馆 🐱',
+                      ].map(theme => {
+                        const rawTheme = theme.split(' ')[0];
+                        const isSelected = selectedThemeIdea === rawTheme;
+                        return (
+                          <button
+                            key={theme}
+                            className={`theme-chip ${isSelected ? 'active' : ''}`}
+                            onClick={() => {
+                              setSelectedThemeIdea(rawTheme);
+                              setCustomThemeInput('');
+                            }}
+                          >
+                            {theme}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div className="workshop-input-row">
+                      <input
+                        type="text"
+                        placeholder="或输入自定义情境主题（如：修仙宗门考核、荒岛露营、艺术画展…）"
+                        value={customThemeInput}
+                        onChange={e => {
+                          setCustomThemeInput(e.target.value);
+                          if (e.target.value) setSelectedThemeIdea(e.target.value.trim());
+                        }}
+                        onKeyDown={e => {
+                          if (e.key === 'Enter') {
+                            const t = customThemeInput.trim() || selectedThemeIdea;
+                            handleGenerateAiScript(t);
+                          }
+                        }}
+                      />
+                      <button
+                        className="workshop-ai-generate-btn"
+                        onClick={() => {
+                          const t = customThemeInput.trim() || selectedThemeIdea;
+                          handleGenerateAiScript(t);
+                        }}
+                      >
+                        <Sparkles size={14} /> 生成此剧本
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Section 2: 离线精选预设剧本 */}
+                  <div className="workshop-section" style={{ borderTop: '1px solid var(--uc-line)', paddingTop: '16px' }}>
+                    <div className="workshop-section-title">
+                      <BookOpen size={14} />
+                      <span>离线精选剧本库 (免等待 · 一键载入)</span>
+                    </div>
+                    <div className="preset-scripts-grid">
+                      {PRESET_SCRIPTS.map((preset, idx) => (
+                        <div
+                          key={idx}
+                          className="preset-script-card"
+                          onClick={() => handleApplyPresetScript(preset)}
+                          title="点击立即载入此剧本并入座"
+                        >
+                          <div className="preset-card-top">
+                            <span className="preset-theme-name">🎭 {preset.theme}</span>
+                            <span className="preset-npc-avatars">
+                              {preset.npcs.map(n => n.avatarEmoji).join(' ')}
+                            </span>
+                          </div>
+                          <div className="preset-card-desc">
+                            同桌：{preset.npcs.map(n => `${n.name}(${n.title})`).join('、')}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </>
+              )}
             </div>
           </div>
         </div>

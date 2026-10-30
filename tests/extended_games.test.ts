@@ -6,7 +6,19 @@ import { CATALOG_ITEMS } from '../src/games/cyber-pawn/catalog';
 import { initPawnShop, submitOffer, confrontWithFlaw } from '../src/games/cyber-pawn/engine';
 import { RESIDENT_RECORDS, VISITORS_LIST, initInspector, handleInspectorQuestion, resolveInspectorDecision, createRandomVisitor } from '../src/games/social-deduction/registry';
 import { formatKnownDimensions, FEATURE_DIMENSION_LABELS } from '../src/games/doppelganger/types';
-import { initUndercoverGame, resolveVoting, formatGameHistoryPrompt, parseThoughtAndOutput, extractStreamedThoughtAndSpeech } from '../src/games/social-deduction/undercover';
+import {
+  initUndercoverGame,
+  initUndercoverGameFromScript,
+  resolveVoting,
+  formatGameHistoryPrompt,
+  parseThoughtAndOutput,
+  extractStreamedThoughtAndSpeech,
+  parseScriptJson,
+  buildScriptPrompt,
+  generateUndercoverScript,
+  generateRandomSpeakingOrder,
+  PRESET_SCRIPTS,
+} from '../src/games/social-deduction/undercover';
 import { extractThinkingAndSpeech } from '../src/core/llm/modelBridge';
 
 test('Game 1 Craft & Spire: recipe synthesis produces prebaked and procedural cards', () => {
@@ -265,23 +277,23 @@ test('Game 3 Social Deduction: eliminated player does not vote in subsequent rou
     p.role = p.seatNumber === 1 ? 'undercover' : 'civilian';
   });
 
-  // Round 1: Everyone votes out seat 3 (real player)
+  // Round 1: Everyone votes out seat 5 (real player)
   const round1Votes = [
-    { voterSeat: 1, voterName: '小林', targetSeat: 3, targetName: '阿华', reason: '可疑' },
-    { voterSeat: 2, voterName: '阿杰', targetSeat: 3, targetName: '阿华', reason: '可疑' },
-    { voterSeat: 4, voterName: '老王', targetSeat: 3, targetName: '阿华', reason: '可疑' },
-    { voterSeat: 5, voterName: '萌萌', targetSeat: 3, targetName: '阿华', reason: '可疑' },
+    { voterSeat: 1, voterName: '小林', targetSeat: 5, targetName: '阿华', reason: '可疑' },
+    { voterSeat: 2, voterName: '阿杰', targetSeat: 5, targetName: '阿华', reason: '可疑' },
+    { voterSeat: 3, voterName: '老王', targetSeat: 5, targetName: '阿华', reason: '可疑' },
+    { voterSeat: 4, voterName: '萌萌', targetSeat: 5, targetName: '阿华', reason: '可疑' },
   ];
   const { nextState: stateR2, eliminatedPlayer: elim1, gameOver: over1 } = resolveVoting(game, round1Votes);
-  assert.equal(elim1.seatNumber, 3);
+  assert.equal(elim1.seatNumber, 5);
   assert.equal(elim1.isEliminated, true);
   assert.equal(over1, false, 'Game continues after 1 civilian is eliminated');
 
-  // Round 2 spectator voting: Player 3 does NOT vote! Only alive seats (1, 2, 4, 5) vote!
+  // Round 2 spectator voting: Player 5 does NOT vote! Only alive seats (1, 2, 3, 4) vote!
   const round2Votes = [
     { voterSeat: 2, voterName: '阿杰', targetSeat: 1, targetName: '小林', reason: '锁定小林' },
-    { voterSeat: 4, voterName: '老王', targetSeat: 1, targetName: '小林', reason: '锁定小林' },
-    { voterSeat: 5, voterName: '萌萌', targetSeat: 1, targetName: '小林', reason: '锁定小林' },
+    { voterSeat: 3, voterName: '老王', targetSeat: 1, targetName: '小林', reason: '锁定小林' },
+    { voterSeat: 4, voterName: '萌萌', targetSeat: 1, targetName: '小林', reason: '锁定小林' },
     { voterSeat: 1, voterName: '小林', targetSeat: 2, targetName: '阿杰', reason: '反抗' },
   ];
   const { nextState: stateR3, eliminatedPlayer: elim2, gameOver: over2, winner } = resolveVoting(stateR2, round2Votes);
@@ -420,5 +432,173 @@ test('Model Inspector: extractThinkingAndSpeech correctly isolates thought chann
   const res4 = extractThinkingAndSpeech('<|channel>thought\n内部心机算计<channel|>表面的友善发言');
   assert.equal(res4.thinking, '内部心机算计');
   assert.equal(res4.speech, '表面的友善发言');
+});
+
+test('Game 3 Social Deduction: AI script generator produces dynamic word pairs and NPC presets', async () => {
+  // 1. Test parseScriptJson with valid JSON
+  const validJson = JSON.stringify({
+    theme: '深夜便利店',
+    wordPair: ['关东煮', '麻辣烫'],
+    commonTraits: '都是热气腾腾的带汤签子小吃',
+    differenceTraits: '关东煮在便利店保温格按串拿；麻辣烫按斤自选现煮',
+    npcs: [
+      {
+        seatNumber: 1,
+        name: '小陈',
+        title: '值班店员',
+        avatarEmoji: '🏪',
+        personality: '口语平实，习惯从保鲜期和关店盘点切入',
+        suspectFocus: '重点排查【便利店存放常识】',
+      },
+      {
+        seatNumber: 2,
+        name: '阿杰',
+        title: '夜跑小哥',
+        avatarEmoji: '🏃‍♂️',
+        personality: '大白话直来直去，爱纠结热量高低',
+        suspectFocus: '重点排查【热量与油脂】',
+      },
+      {
+        seatNumber: 3,
+        name: '强哥',
+        title: '外卖老哥',
+        avatarEmoji: '🛵',
+        personality: '接地气，擅长从出餐和打包容易洒切入',
+        suspectFocus: '重点排查【打包与外卖形态】',
+      },
+      {
+        seatNumber: 4,
+        name: '菲菲',
+        title: '合租白领',
+        avatarEmoji: '🥢',
+        personality: '随和自然，喜欢聊加班晚上下班跟室友凑单',
+        suspectFocus: '重点排查【吃法与蘸料】',
+      },
+    ],
+  });
+
+  const parsed = parseScriptJson(validJson);
+  assert.ok(parsed);
+  assert.equal(parsed.theme, '深夜便利店');
+  assert.equal(parsed.wordPair[0], '关东煮');
+  assert.equal(parsed.wordPair[1], '麻辣烫');
+  assert.equal(parsed.npcs.length, 4);
+  assert.equal(parsed.npcs[0].name, '小陈');
+  assert.equal(parsed.npcs[0].seatNumber, 1);
+  assert.equal(parsed.npcs[2].seatNumber, 3);
+  assert.equal(parsed.npcs[3].seatNumber, 4);
+  assert.ok(parsed.npcs[0].suspectFocus?.includes('便利店'));
+
+  // 2. parseScriptJson tolerates code fences and thinking tags
+  const wrappedJson = `\`\`\`json\n<thought>构思深夜便利店主题</thought>\n${validJson}\n\`\`\``;
+  const parsedWrapped = parseScriptJson(wrappedJson);
+  assert.ok(parsedWrapped);
+  assert.equal(parsedWrapped.theme, '深夜便利店');
+
+  // 3. parseScriptJson rejects invalid word pairs (identical words)
+  const badPairJson = JSON.stringify({
+    theme: '无效主题',
+    wordPair: ['土豆', '土豆'],
+    npcs: parsed.npcs,
+  });
+  assert.equal(parseScriptJson(badPairJson), null, 'Identical word pair must be rejected');
+
+  // 4. Test initUndercoverGameFromScript
+  const game = initUndercoverGameFromScript(parsed);
+  assert.equal(game.theme, '深夜便利店');
+  assert.equal(game.players.length, 5);
+  const player1 = game.players.find(p => p.seatNumber === 1)!;
+  assert.equal(player1.name, '小陈');
+  assert.equal(player1.avatarEmoji, '🏪');
+  assert.equal(player1.title, '值班店员');
+  assert.equal(player1.personality, '口语平实，习惯从保鲜期和关店盘点切入');
+  assert.equal(player1.suspectFocus, '重点排查【便利店存放常识】');
+
+  const realPlayer = game.players.find(p => p.seatNumber === 5)!;
+  assert.equal(realPlayer.isAI, false);
+  assert.equal(realPlayer.name, '阿华');
+
+  // 5. Test prompt builder
+  const promptData = buildScriptPrompt('大厂加班夜');
+  assert.ok(promptData.systemPrompt.includes('纯 JSON'));
+  assert.ok(promptData.systemPrompt.includes('四大铁律'));
+  assert.ok(promptData.prompt.includes('大厂加班夜'));
+
+  // 6. Test generateUndercoverScript with mock LLM response
+  const mockChat = async () => ({ output: validJson });
+  const scriptRes = await generateUndercoverScript(mockChat, '深夜便利店');
+  assert.equal(scriptRes.theme, '深夜便利店');
+  assert.equal(scriptRes.wordPair[0], '关东煮');
+
+  // 7. Test generateUndercoverScript with broken output falls back to preset
+  const brokenChat = async () => ({ output: '无法生成 JSON，发生了内部错误' });
+  const fallbackRes = await generateUndercoverScript(brokenChat, '损坏测试');
+  assert.ok(PRESET_SCRIPTS.some(p => p.theme === fallbackRes.theme), 'Must fall back to a preset script');
+});
+
+test('Game 3 Social Deduction: Speaking order starts randomly, preserves fixed start seat across rounds, and flows clockwise', () => {
+  const allSeats = [1, 2, 3, 4, 5];
+
+  // 1. Forced starting seat 5 (human player starts)
+  const order5 = generateRandomSpeakingOrder(allSeats, 5);
+  assert.deepEqual(order5, [5, 1, 2, 3, 4], 'Seat 5 start must progress circularly [5, 1, 2, 3, 4]');
+
+  // 2. Forced starting seat 4 (Meng Meng starts)
+  const order4 = generateRandomSpeakingOrder(allSeats, 4);
+  assert.deepEqual(order4, [4, 5, 1, 2, 3], 'Seat 4 start must progress circularly [4, 5, 1, 2, 3]');
+
+  // 3. Forced starting seat 1 (Xiao Lin starts)
+  const order1 = generateRandomSpeakingOrder(allSeats, 1);
+  assert.deepEqual(order1, [1, 2, 3, 4, 5]);
+
+  // 4. Circular progression after seat 2 was eliminated ([1, 3, 4, 5])
+  const aliveAfterElim = [1, 3, 4, 5];
+  const orderAfterElim = generateRandomSpeakingOrder(aliveAfterElim, 4);
+  assert.deepEqual(orderAfterElim, [4, 5, 1, 3], 'Eliminated seat 2 must be bypassed smoothly');
+
+  // 5. Random generation produces valid permutation of all alive seats
+  const randomOrder = generateRandomSpeakingOrder(allSeats);
+  assert.equal(randomOrder.length, 5);
+  assert.equal(new Set(randomOrder).size, 5);
+  for (const s of allSeats) {
+    assert.ok(randomOrder.includes(s));
+  }
+
+  // 6. Test randomness: over 50 iterations, multiple seats must start (not hardcoded to seat 1)
+  const startingSeats = new Set<number>();
+  for (let i = 0; i < 50; i++) {
+    const o = generateRandomSpeakingOrder(allSeats);
+    startingSeats.add(o[0]);
+  }
+  assert.ok(startingSeats.size >= 3, `Expected at least 3 different starting seats across 50 runs, got: ${Array.from(startingSeats).join(',')}`);
+
+  // 7. initUndercoverGame initializes speakingOrder and preserves firstSpeakerSeat
+  const game = initUndercoverGame(undefined, undefined, undefined, 2);
+  assert.equal(game.firstSpeakerSeat, 2);
+  assert.deepEqual(game.speakingOrder, [2, 3, 4, 5, 1]);
+
+  // 8. resolveVoting preserves fixed firstSpeakerSeat across rounds if that player survives
+  // Eliminate seat 3 (not the first speaker)
+  const elimSeat3Votes = game.players.map(p => ({
+    voterSeat: p.seatNumber,
+    voterName: p.name,
+    targetSeat: 3,
+    targetName: '老王',
+    reason: '可疑',
+  }));
+  const { nextState: r2State } = resolveVoting(game, elimSeat3Votes);
+  assert.equal(r2State.firstSpeakerSeat, 2, 'firstSpeakerSeat must remain 2');
+  assert.deepEqual(r2State.speakingOrder, [2, 4, 5, 1], 'Round 2 speaking order must still start with seat 2');
+
+  // 9. When first speaker (seat 2) is eliminated, smooth clockwise shift to seat 4
+  const elimSeat2Votes = r2State.players.filter(p => !p.isEliminated).map(p => ({
+    voterSeat: p.seatNumber,
+    voterName: p.name,
+    targetSeat: 2,
+    targetName: '阿杰',
+    reason: '首发位嫌疑最大',
+  }));
+  const { nextState: r3State } = resolveVoting(r2State, elimSeat2Votes);
+  assert.deepEqual(r3State.speakingOrder, [4, 5, 1], 'Speaking order smoothly shifts clockwise to next surviving seat (4)');
 });
 
