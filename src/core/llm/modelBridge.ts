@@ -37,21 +37,22 @@ export interface ModelCallLog {
   speech?: string;
   seconds?: number;
   error?: string;
+  isManualSpeech?: boolean;
 }
 
 export function extractThinkingAndSpeech(raw: string): { thinking?: string; speech: string } {
   if (!raw) return { speech: '' };
 
-  // Match closed <thought>...</thought>
-  const closedMatch = raw.match(/<thought>([\s\S]*?)<\/thought>/i);
+  // Match closed <thought>...</thought> or <think>...</think>
+  const closedMatch = raw.match(/<(?:thought|think)>([\s\S]*?)<\/(?:thought|think)>/i);
   if (closedMatch) {
     const thinking = closedMatch[1].trim();
-    const speech = raw.replace(/<thought>[\s\S]*?<\/thought>/gi, '').trim();
+    const speech = raw.replace(/<(?:thought|think)>[\s\S]*?<\/(?:thought|think)>/gi, '').trim();
     return { thinking: thinking || undefined, speech };
   }
 
-  // Match unclosed <thought>... (streaming)
-  const openMatch = raw.match(/<thought>([\s\S]*)$/i);
+  // Match unclosed <thought>... or <think>... (streaming)
+  const openMatch = raw.match(/<(?:thought|think)>([\s\S]*)$/i);
   if (openMatch) {
     const thinking = openMatch[1].trim();
     return { thinking: thinking || undefined, speech: '' };
@@ -63,6 +64,13 @@ export function extractThinkingAndSpeech(raw: string): { thinking?: string; spee
     const thinking = channelMatch[1].trim();
     const speech = raw.replace(/<\|channel>thought[\s\S]*?<channel\|>/gi, '').trim();
     return { thinking: thinking || undefined, speech };
+  }
+
+  // Match unclosed native Gemma channel <|channel>thought... (streaming)
+  const openChannelMatch = raw.match(/<\|channel>thought\s*([\s\S]*)$/i);
+  if (openChannelMatch) {
+    const thinking = openChannelMatch[1].trim();
+    return { thinking: thinking || undefined, speech: '' };
   }
 
   // Match orphan close tag (e.g. thought text ending with </thought> or </think>)
@@ -156,12 +164,12 @@ class GemmaModelBridge {
     this.notify(l => l.onLogsChange?.([]));
   }
 
-  private addLog(log: ModelCallLog) {
+  public addLog(log: ModelCallLog) {
     this.logs = [log, ...this.logs.slice(0, 49)];
     this.notify(l => l.onLogsChange?.(this.getLogs()));
   }
 
-  private updateLog(id: string, patch: Partial<ModelCallLog>) {
+  public updateLog(id: string, patch: Partial<ModelCallLog>) {
     let updated = false;
     this.logs = this.logs.map(log => {
       if (log.id === id) {
@@ -170,9 +178,13 @@ class GemmaModelBridge {
         if (patch.output !== undefined) {
           const parsed = extractThinkingAndSpeech(patch.output);
           merged.thinking = parsed.thinking;
-          if (patch.speech === undefined && !log.speech) {
+          if (patch.speech !== undefined) {
+            merged.speech = patch.speech;
+          } else if (!log.isManualSpeech) {
             merged.speech = parsed.speech;
           }
+        } else if (patch.speech !== undefined) {
+          merged.speech = patch.speech;
         }
         return merged;
       }
@@ -188,7 +200,7 @@ class GemmaModelBridge {
     this.logs = this.logs.map(log => {
       if (log.id === id) {
         updated = true;
-        return { ...log, speech };
+        return { ...log, speech, isManualSpeech: true };
       }
       return log;
     });

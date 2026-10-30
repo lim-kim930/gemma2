@@ -19,7 +19,7 @@ import {
   generateRandomSpeakingOrder,
   PRESET_SCRIPTS,
 } from '../src/games/social-deduction/undercover';
-import { extractThinkingAndSpeech } from '../src/core/llm/modelBridge';
+import { extractThinkingAndSpeech, gemmaBridge } from '../src/core/llm/modelBridge';
 
 test('Game 1 Craft & Spire: recipe synthesis produces prebaked and procedural cards', () => {
   // Prebaked legendary recipe
@@ -432,6 +432,57 @@ test('Model Inspector: extractThinkingAndSpeech correctly isolates thought chann
   const res4 = extractThinkingAndSpeech('<|channel>thought\n内部心机算计<channel|>表面的友善发言');
   assert.equal(res4.thinking, '内部心机算计');
   assert.equal(res4.speech, '表面的友善发言');
+
+  // 6. Support <think> tag
+  const res5 = extractThinkingAndSpeech('<think>考虑一下</think>最终决定');
+  assert.equal(res5.thinking, '考虑一下');
+  assert.equal(res5.speech, '最终决定');
+
+  // 7. Pure JSON code block or object (no thought channel)
+  const res6 = extractThinkingAndSpeech('```json\n{\n  "theme": "江湖客栈"\n}\n```');
+  assert.equal(res6.thinking, undefined);
+  assert.equal(res6.speech, '```json\n{\n  "theme": "江湖客栈"\n}\n```');
+});
+
+test('Model Inspector: telemetry log streaming continuously updates speech without freezing on first token', () => {
+  const testId = `test_stream_${Date.now()}`;
+  gemmaBridge.addLog({
+    id: testId,
+    timestamp: Date.now(),
+    type: 'chat',
+    title: 'AI 导演正在构思主题词对与捏造同桌 NPC…',
+    prompt: '生成卧底剧本',
+    status: 'streaming',
+    output: '',
+  });
+
+  // Token 1 arrives: "{"
+  gemmaBridge.updateLog(testId, { output: '{' });
+  let log = gemmaBridge.getLogs().find(l => l.id === testId)!;
+  assert.equal(log.speech, '{', 'Token 1 should set speech to "{"');
+
+  // Token 2 arrives: "{\n  \"theme\": \"江湖客栈\""
+  gemmaBridge.updateLog(testId, { output: '{\n  "theme": "江湖客栈"' });
+  log = gemmaBridge.getLogs().find(l => l.id === testId)!;
+  assert.equal(log.speech, '{\n  "theme": "江湖客栈"', 'Token 2 must update speech and NOT be frozen at "{"');
+
+  // Completed output (1134 characters)
+  const fullJson = '{\n  "theme": "江湖客栈",\n  "wordPair": ["青花瓷", "青花瓷碗"],\n  "npcs": []\n}';
+  gemmaBridge.updateLog(testId, { status: 'success', output: fullJson });
+  log = gemmaBridge.getLogs().find(l => l.id === testId)!;
+  assert.equal(log.speech, fullJson, 'Completion must retain the full JSON in speech');
+
+  // Explicit updateLogSpeech locks in manual speech
+  const prettyJson = JSON.stringify(JSON.parse(fullJson), null, 2);
+  gemmaBridge.updateLogSpeech(testId, prettyJson);
+  log = gemmaBridge.getLogs().find(l => l.id === testId)!;
+  assert.equal(log.speech, prettyJson);
+  assert.equal(log.isManualSpeech, true);
+
+  // Subsequent background updateLog does NOT overwrite manual speech
+  gemmaBridge.updateLog(testId, { output: fullJson });
+  log = gemmaBridge.getLogs().find(l => l.id === testId)!;
+  assert.equal(log.speech, prettyJson, 'Manual speech must not be overwritten');
 });
 
 test('Game 3 Social Deduction: AI script generator produces dynamic word pairs and NPC presets', async () => {
@@ -525,10 +576,17 @@ test('Game 3 Social Deduction: AI script generator produces dynamic word pairs a
   assert.ok(promptData.prompt.includes('大厂加班夜'));
 
   // 6. Test generateUndercoverScript with mock LLM response
-  const mockChat = async () => ({ output: validJson });
-  const scriptRes = await generateUndercoverScript(mockChat, '深夜便利店');
+  const mockChat = async () => ({ output: validJson, requestId: 'req_test_123' });
+  let parsedCallbackCalled = false;
+  let parsedRequestId = '';
+  const scriptRes = await generateUndercoverScript(mockChat, '深夜便利店', (script, reqId) => {
+    parsedCallbackCalled = true;
+    parsedRequestId = reqId || '';
+  });
   assert.equal(scriptRes.theme, '深夜便利店');
   assert.equal(scriptRes.wordPair[0], '关东煮');
+  assert.equal(parsedCallbackCalled, true);
+  assert.equal(parsedRequestId, 'req_test_123');
 
   // 7. Test generateUndercoverScript with broken output falls back to preset
   const brokenChat = async () => ({ output: '无法生成 JSON，发生了内部错误' });

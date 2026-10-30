@@ -316,7 +316,15 @@ ${myHistoryContext}
     }, 1500);
 
     try {
-      const script = await generateUndercoverScript(chat, themeIdea);
+      const script = await generateUndercoverScript(
+        chat,
+        themeIdea,
+        (parsedScript, reqId) => {
+          if (reqId) {
+            gemmaBridge.updateLogSpeech(reqId, JSON.stringify(parsedScript, null, 2));
+          }
+        }
+      );
       clearTimeout(stepTimer);
       setGeneratingStep(3);
       await new Promise(r => setTimeout(r, 600));

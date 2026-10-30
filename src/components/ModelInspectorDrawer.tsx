@@ -346,11 +346,20 @@ export function ModelInspectorDrawer({
                     <div className="output-block speech-block">
                       <div className="block-header">
                         <span>💬 公开输出 / 正文内容</span>
-                        <small>
-                          {activeLog.speech
-                            ? activeLog.speech.length
-                            : (activeLog.thinking ? 0 : (activeLog.output?.length || 0))} 字符
-                        </small>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                          <small>
+                            {activeLog.speech
+                              ? activeLog.speech.length
+                              : (activeLog.thinking ? 0 : (activeLog.output?.length || 0))} 字符
+                          </small>
+                          <button
+                            className="copy-mini-btn"
+                            title="复制正文内容"
+                            onClick={() => handleCopy(activeLog.speech || activeLog.output || '', 'speech')}
+                          >
+                            {copiedKey === 'speech' ? <Check size={11} /> : <Copy size={11} />}
+                          </button>
+                        </div>
                       </div>
                       <pre className="code-content speech-content">
                         {activeLog.speech ? (

@@ -585,8 +585,9 @@ export async function generateUndercoverScript(
     temperature?: number;
     enableThinking?: boolean;
     message?: string;
-  }) => Promise<{ output: string }>,
-  themeIdea?: string
+  }) => Promise<{ output: string; requestId?: string }>,
+  themeIdea?: string,
+  onParsed?: (script: UndercoverScript, requestId?: string) => void
 ): Promise<UndercoverScript> {
   const { systemPrompt, prompt } = buildScriptPrompt(themeIdea);
 
@@ -608,6 +609,9 @@ export async function generateUndercoverScript(
     const res = await Promise.race([callPromise, timeoutPromise]);
     const parsed = parseScriptJson(res.output);
     if (parsed) {
+      if (onParsed) {
+        onParsed(parsed, res.requestId);
+      }
       return parsed;
     }
     console.warn('[Undercover] Failed to parse generated script JSON, falling back to preset script. Raw output:', res.output);

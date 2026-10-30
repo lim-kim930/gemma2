@@ -1,4 +1,33 @@
-## 最新实装：《谁是卧底》首发位整局固定延续 & 5人圆桌闭环布局重构
+## 最新实装：大模型观测探针抽屉 JSON 剧本生成流式渲染与正文冻结 Bug 根治
+
+根据用户反馈（“AI生成卧底剧本的时候，右侧抽屉里，这种内容好像渲染不出来”，截图显示探针中“公开输出 / 正文内容”仅有 1 字符 `{` 或 3 字符 ` ``` `，而原始文本实际已完整输出 1134 字符 JSON）：
+
+### 1. 根因排查与定位
+- **遥测状态首个 Token 冻结 Bug（`modelBridge.ts`）**：
+  - 此前在处理思考链提取时，`updateLog` 中写为 `if (patch.speech === undefined && !log.speech) { merged.speech = parsed.speech; }`；
+  - 当模型生成剧本或结构 JSON 时，首个 Token（如 `{` 或 ` ``` `）到达时 `log.speech` 为空，因此被赋值为 1 字符或 3 字符；
+  - 然而当后续所有 Tokens（第 2~1000+ 个 Token 及最后的完整输出 `chatResult`）到达时，由于 `log.speech` 已经有值（非空），`!log.speech` 恒为 `false`，导致 `merged.speech` 被直接锁死在首个 Token，后续 1000 多字符全部被拦截未更新；
+  - 用户在抽屉中点击“查看原始文本”时读取的是 `activeLog.output`（1134 字符全部正常），但“公开输出 / 正文内容”读取的是 `activeLog.speech`，从而导致抽屉正文看似“只渲染了 `{`，内容渲染不出来”。
+
+### 2. 核心修复方案
+- **遥测流式与手动台词状态解耦（`src/core/llm/modelBridge.ts`）**：
+  - 在 `ModelCallLog` 中引入 `isManualSpeech?: boolean` 显式标记；
+  - 正常的模型流式输出（`chatToken`、`token`、`chatResult`）在未显式指定自定义台词时（`!log.isManualSpeech`），`merged.speech` 随着累积输出平滑连续更新，绝不在首个 Token 处冻结；
+  - 仅在业务层显式调用 `gemmaBridge.updateLogSpeech(id, customSpeech)`（如 AI 玩家台词净化、投票理由提取或格式化剧本）时，才激活 `isManualSpeech: true` 保护层，防止后续重复覆盖。
+- **AI 剧本工坊格式化与遥测联动（`src/games/undercover/undercover.ts` & `UndercoverTable.tsx`）**：
+  - `generateUndercoverScript` 支持返回 `requestId` 并提供 `onParsed` 监听；
+  - 剧本成功解析后，通过 `gemmaBridge.updateLogSpeech` 将结构化剧本以 2 空格缩进的格式化 JSON 呈现于公开正文区，去除 markdown 围栏残留，字数统计精准呈现；流式推演期间则全程实时滚动展示生成字符。
+- **抽屉正文区操作增强（`src/components/ModelInspectorDrawer.tsx`）**：
+  - 为“💬 公开输出 / 正文内容”右上角增补一键复制按钮（`<Copy />`），便于复制已格式化的剧本 JSON 或角色台词。
+
+### 3. 验证结果
+- **单元测试**：`pnpm test` **41 项测试全部全绿通过**（新增 `telemetry log streaming continuously updates speech without freezing on first token`、`<think>` 思考链隔离测试与 `generateUndercoverScript` 格式化挂钩测试）。
+- **生产构建**：`pnpm build` **0 错误顺利编译**。
+- **端到端浏览器测试**：`pnpm test:browser` **18 项测试全绿通过**（1 项真实 WebGPU 硬件加载按预设跳过）。
+
+---
+
+## 上一阶段实装：《谁是卧底》首发位整局固定延续 & 5人圆桌闭环布局重构
 
 根据用户核心确认与需求反馈：
 1. **“一局游戏，发言的起始位是固定的吧，不会中间有变化吧”**：确认并实装首发位整局锚定延续机制，整局游戏首发位固定，绝不中途突兀随机重洗；
@@ -65,6 +94,7 @@
 ### 3. 验证结果
 - **单元测试**：`pnpm test` **40 项全部通过**（新增 `generateRandomSpeakingOrder` 50 次随机离散度、顺时针环形切片、出局跳过及多轮流转专项测试）。
 - **生产构建**：`pnpm build` **0 错误顺利编译**。
+- **端到端浏览器测试**：`pnpm test:browser` **18 项测试全绿通过**（1 项真实 WebGPU 硬件加载按预设跳过）。
 
 ## 历史实装：《谁是卧底》AI 剧本工坊（动态出题 & NPC 捏人）正式上线
 
@@ -103,6 +133,7 @@
 ### 4. 验证结果
 - **单元测试**：`pnpm test` **39 项全部通过**（新增 `parseScriptJson`、`buildScriptPrompt`、`initUndercoverGameFromScript`、`generateUndercoverScript` 及 fallback 完整测试用例）。
 - **生产构建**：`pnpm build` **0 错误顺利编译**。
+- **端到端浏览器测试**：`pnpm test:browser` **18 项测试全绿通过**（1 项真实 WebGPU 硬件加载按预设跳过）。
 - **浏览器测试**：`Game 4 Undercover Table UI` **测试顺利通过**。
 
 ## 上一阶段实装：卧底暖棕主题与伪人页面两侧底色延伸
@@ -312,6 +343,7 @@
 ### 3. 验证结果
 - **单元测试**：`pnpm test` **36 项全部通过**。
 - **生产构建**：`pnpm build` **0 错误顺利编译**。
+- **端到端浏览器测试**：`pnpm test:browser` **18 项测试全绿通过**（1 项真实 WebGPU 硬件加载按预设跳过）。
 
 ## 历史实装：全局大模型输入输出观测探针（Model Inspector Drawer）
 
