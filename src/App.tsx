@@ -182,11 +182,18 @@ export function App() {
       }
     });
 
-    // 2. 同时获取服务端当前配置的模型
-    fetch('/api/model/info')
-      .then(r => r.json())
-      .then(setModelInfo)
-      .catch(() => setModelInfo({ available: false, name: '未配置模型', size: 0 }));
+    // 2. 本地开发环境同时获取服务端配置的模型（仅在 localhost / 127.0.0.1 发送，线上静态部署静默跳过，避免 404）
+    const isLocalDev = typeof window !== 'undefined' && 
+      (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1' || window.location.hostname === '[::1]');
+
+    if (isLocalDev) {
+      fetch('/api/model/info')
+        .then(r => r.json())
+        .then(setModelInfo)
+        .catch(() => setModelInfo({ available: false, name: '未配置模型', size: 0 }));
+    } else {
+      setModelInfo({ available: false, name: '未配置模型', size: 0 });
+    }
   }, []);
 
   useEffect(() => {

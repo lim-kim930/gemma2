@@ -1,8 +1,72 @@
-# 神笔机关师：对话交接
+## 最新实装：《谁是卧底》开启深度推理后“全员直接说谜底”与“观测探针正文重复显示思维链”问题根治
 
-更新于 2026-10-30。本文件保存项目现状；后续任务以用户最新要求和实际代码为准。
+针对用户反馈的：
+1. 开启“深度心机推理 ON”后，AI 玩家发言直接将专属秘密词（如 `Sweet and Spicy Sauce` / 甜辣酱）当做台词直接说出的严重透底 Bug；
+2. 大模型观测探针（抽屉）中“思维链看着正常，但公开输出/正文内容看不到真实台词，全是重复的思维链”的展示 Bug；
 
-## 最新实装：游戏 4《伪人公寓安检员》核心机制升级（彻底解决“一问必破”痛点，实装四大博弈机制）
+经代码定位与深入追踪，彻底排查并根治了这一连串相互触发的问题链：
+
+### 1. 根因剖析
+- **Token 耗尽导致台词被掐断**：开启思考模式后，Gemma 在 LiteRT-LM 的 native thought 管道中推演非常充分（用户截图推演字数达 2593 字符，约 700~800 tokens）。此前发言的 `maxTokens` 仅限制在 768，导致模型在思考尚未完全结束或刚好拟定台词时用尽了 Token，未能在 `</thought>` 外部自然输出公开台词。
+- **正向首个引号匹配提取了谜底**：当正文为空时，此前 `undercover.ts` 的 `parseThoughtAndOutput` 进行了容错兜底：`thought.match(/“([^”]{2,80})”/) || thought.match(/"([^"]{2,80})"/)`。由于这是从前往后正向匹配，而 Gemma 习惯用英文进行推演，在推演一开始就会翻译和审视秘密词（如 `The secret word is "Sweet and Spicy Sauce"`）。正则匹配到了最开头的首个英文引号，导致容错兜底把英文谜底 `"Sweet and Spicy Sauce"` 错误提取成了发言台词！实际上模型在思考链末尾已经用中文精细定稿了 `“我一般是直接把它挤到食物上面去的。”`，但首个引号匹配直接误取了开头的谜底。
+- **抽屉 fallback 逻辑导致正文重复显示思维链**：在 `ModelInspectorDrawer.tsx` 中，公开输出框此前写为 `activeLog.speech || activeLog.output`。当模型在思考阶段耗尽 Token 导致 `speech` 为空时，UI 触发 fallback 显示了包含完整 `<thought>` 的原始输出（2593 字符），从而使得用户在抽屉中“思维链与正文内容看到两份一模一样的思维链”。
+
+### 2. 核心修复措施
+- **正向首个匹配改为反向多层智能提取（`src/games/undercover/undercover.ts`）**：
+  - 新增 `ParseThoughtOptions`（传入当前秘密词 `secretWord` 与对局词对 `wordPair`）；
+  - **严禁英文与违禁词铁律**：候选台词必须包含中文字符（`[\u4e00-\u9fa5]`），直接剔除英文翻译和英文推演词（如 `Sweet and Spicy Sauce`, `dipping` 等）；同时严禁包含或等于任何秘密词；
+  - **由后往前反向检索**：大模型定稿的真实台词均位于思考链末端（如 `“我一般是直接把它挤到食物上面去的。”`），倒序优先匹配意向句（`我说/决定说/台词[：:]...`）与中英文引号候选；
+  - **双重主动拦截**：主 `output` 如果不慎说出谜底，自动废弃并触发后置安全提取或通俗大白话安全兜底，坚决守住不透底红线。
+- **放大 Max Tokens 至 4K 并保留 NPC 自然人设（`UndercoverTable.tsx` & `model.worker.ts`）**：
+  - 发言与公投推理的 `maxTokens` 全面扩至 **4096 (4K)**（`model.worker.ts` 的会话默认值同步由 1024 提升至 4096），彻底解除生成长度顾虑；
+  - 超时时间同步放宽至 **3 分钟 (180秒)**，避免端侧 GPU 在进行长推演时被提前截断；
+  - **移除了强制中文正则与预设死板兜底模板**：绝不随意替换或篡改 NPC 真实输出，仅在模型未闭合标签且正文完全为空的极端异常下，通过倒序匹配从思维链中提取 NPC 自身末端决定的原句，充分尊重每个 NPC（小林、阿杰、老王、萌萌）的自然人设与表达风格；
+  - 成功生成后将最终解析确认的发言通过 `gemmaBridge.updateLogSpeech(requestId, text)` 同步至探针遥测记录。
+- **观测抽屉正文解耦（`src/components/ModelInspectorDrawer.tsx`）**：
+  - 当存在 `thinking` 时，不再无脑 fallback 到原始输出；
+  - `speech` 为空时明确提示“⟳ 正在深度推演中”或“⚠️ 模型在思考链阶段已结束，系统已智能兜底提取台词”，正文字符数精准统计，彻底告别“正文区重复显示大段思维链”。
+- **统一模型桥梁记录（`src/core/llm/modelBridge.ts`）**：
+  - `ChatResponse` 补充返回 `requestId`，新增 `updateLogSpeech()` 接口，支持业务层更新最终台词；
+  - `extractThinkingAndSpeech` 增加孤立闭合标签及异常标签截断容错。
+
+### 3. 验证结果
+- **单元测试**：`pnpm test` 38 项测试全数通过，专门追加了针对截图场景（思考链开头带英文谜底 `Sweet and Spicy Sauce`、末尾含中文定稿 `我一般是直接把它挤到食物上面去的。`）的测试用例，确保精准提取末尾拟定台词且绝不透底。
+- **项目构建**：`pnpm build` 与 `tsc -b` 0 报错通过。
+
+---
+
+
+为支持将纯静态前端直接部署到 Cloudflare Pages（同时兼容 GitHub Pages 与本地脱机开发），实装了 WASM 运行时瘦身与自动 CDN 回退架构：
+
+### 1. 核心实装细节
+- **自动检测与构建瘦身（`vite.config.ts` & `package.json`）**：
+  - 新增 `pnpm build:cf`（`vite build --mode cf`）；
+  - 自动识别 Cloudflare 官方容器环境变量 `CF_PAGES=1` 或 `--mode cf`；
+  - 在 `closeBundle` 生命周期中自动移除 `dist/runtime/*.wasm`（共 4 个文件，移除后全站单个文件最大仅约 2.7MB，彻底告别 CF Pages `Asset exceeds 25 MiB` 拦截报错）；
+  - 普通本地构建与本地开发模式保留本地 WASM 文件，脱机秒开体验不受任何影响。
+- **动态 WASM 寻址与 CDN 自动容灾（`src/model.worker.ts`）**：
+  - 支持构建期注入 `__WASM_URL__`（支持自定义 CDN 或 Cloudflare R2，通过 `VITE_WASM_URL` 配置）；
+  - **精准拦截 Emscripten `locateFile` 寻址**：此前在 Web Worker 内部执行 `importScripts(CDN_JS)` 时，Emscripten 默认会将 `self.location.href`（即站点宿主路径）作为脚本根目录，误向 `https://domain/runtime/*.wasm` 请求导致 404 与 `BufferSource argument is empty`。现已在 Worker 层注入 `self.Module = { locateFile: (path) => new URL(path, base).href }`，确保 `.wasm` 物理文件 100% 准确流向 CDN；
+  - 若未显式注入，运行时优先 HEAD 探测本地 `./litertlm_wasm_internal.js`，无缝回退至 Google ODML 官方 CDN（`https://cdn.jsdelivr.net/npm/@litert-lm/core@0.18.0/wasm/`）。
+- **静态部署接口环境嗅探（`src/App.tsx`）**：
+  - `/api/model/info` 本地探针请求增加 `isLocalDev` 环境判断（仅在 localhost / 127.0.0.1 发起请求），在线上纯静态站点环境静默跳过，根治 Network 面板的红字 404 报错。
+- **Cloudflare Pages 原生跨域隔离头（`public/_headers`）**：
+  - 新增 `public/_headers`，在 Cloudflare Pages 边缘节点自动注入：
+    ```http
+    Cross-Origin-Opener-Policy: same-origin
+    Cross-Origin-Embedder-Policy: require-corp
+    ```
+  - jsdelivr CDN 资源自带 `Cross-Origin-Resource-Policy: cross-origin`，与 COEP 完美兼容。
+- **基准路径自适应（`src/core/llm/modelBridge.ts`）**：
+  - Worker 实例化统一采用 `${import.meta.env.BASE_URL}runtime/model-worker.js`，无缝适配各种二级域名或子路径部署。
+
+### 2. 验证结果
+- **单元测试**：`pnpm test` **38 项测试全数通过**。
+- **生产构建**：`pnpm build:cf` 与 `pnpm build` **0 错误编译通过**。`dist/` 目录下单文件最大仅 2.7MB（`wheel-v1.png`），全部远低于 25MB 上限。
+
+---
+
+## 历史实装：游戏 4《伪人公寓安检员》核心机制升级（彻底解决“一问必破”痛点，实装四大博弈机制）
 
 针对游戏 4（伪人安检员）此前“真人 100% 反驳陷阱、伪人 100% 顺从陷阱，任何 1 个问题都能带来 100% 确定性导致 5 次电量完全失去意义”的核心痛点，全面实装了四大推理博弈机制：
 

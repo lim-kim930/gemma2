@@ -2,7 +2,7 @@ import { useState, useEffect, useRef } from 'react';
 import { Eye, EyeOff, RotateCcw, ArrowRight, Vote, BookOpen, ChevronDown, ChevronUp, Zap, Play, LoaderCircle, RefreshCw, Brain, X, Check, Upload, Settings } from 'lucide-react';
 import type { UndercoverState, SeatPlayer, SpeechEntry, VoteDetail } from './types';
 import { initUndercoverGame, formatGameHistoryPrompt, resolveVoting, parseThoughtAndOutput, extractStreamedThoughtAndSpeech } from './undercover';
-import { useSharedGemma } from '../../core/llm/modelBridge';
+import { useSharedGemma, gemmaBridge } from '../../core/llm/modelBridge';
 import { loadLastSelectedModel } from '../../core/llm/modelStorage';
 import '../social-deduction/social-deduction.css';
 
@@ -141,11 +141,8 @@ ${othersPastSpeeches.map(s => `  - ${s.speakerName}（${s.seatNumber}号）：�
 
         const thinkingInstruction = enableAiThinking
           ? `\n4. 【内心推演格式】：
-- 在 <thought> 标签内用大白话简要盘算局势（60-100字）：
-  ① 快速核对前面其他人发言都提了哪些点（如某人说了去哪买、某人说了怎么用）；
-  ② 明确列出自己要避开哪些已被前人讲过的属性（严禁复读与抄袭）；
-  ③ 锁定一个前人完全没提过的全新生活细节，准备台词。
-- 在 </thought> 之后，只输出你对大家说的那句自然大白话台词（10-25字，严禁诗歌中二文青腔，严禁重复前人内容）。绝对不能只写思考不写台词！`
+- 在 <thought> 标签内构思局势、盘算其他人发言并推演自己的发言切入点。
+- 在 </thought> 之后，输出你对大家说的那句台词（10-25字）。切记：思考在标签内，对大家说的公开发言必须在 </thought> 之后输出！`
           : '';
 
         const prompt = `现在是【第 ${gameState.round} 轮发言】。
@@ -158,12 +155,12 @@ ${myHistoryContext}
 2. 核心铁律：【绝对严禁重复其他人已说过的内容】！仔细阅读上方其他人已提及的发言，凡是别人已经讲过的特征（如别人说了哪买、说了某种特定做法、或说了某种外观），你都必须避开！
 3. 用一句普通生活经验大白话（10~25字），提供一个全新的、未被提及的独立观察，证明你有真实词汇信息，而不是在抄别人作业。
 4. 牢记：像现实中朋友玩桌游一样说大白话！绝对不要文艺做作修辞！严禁出现词汇【${currentSpeaker.word}】！${thinkingInstruction}
-请作为【${currentSpeaker.name}】，直接说出你这轮的一句平常大白话：`;
+请作为【${currentSpeaker.name}】，在 </thought> 闭合后说出你这轮的一句平常台词：`;
 
         const chatPromise = chat({
           systemPrompt,
           prompt,
-          maxTokens: enableAiThinking ? 768 : 128,
+          maxTokens: enableAiThinking ? 4096 : 256,
           temperature: 0.7,
           enableThinking: enableAiThinking,
           message: `${currentSpeaker.name} 正在深度权衡局势组织发言…`,
@@ -180,15 +177,18 @@ ${myHistoryContext}
           },
         });
 
-        // 思考模式下超时时间放开至 2 分钟（120秒），避免端侧显卡深度推演时过早超时；非思考模式保持 45 秒
-        const timeoutMs = enableAiThinking ? 120000 : 45000;
+        // 思考模式下超时时间放开至 3 分钟（180秒），避免 4K Tokens 深度推演时过早超时；非思考模式保持 45 秒
+        const timeoutMs = enableAiThinking ? 180000 : 45000;
         const timeoutPromise = new Promise<never>((_, reject) =>
-          setTimeout(() => reject(new Error('AI 发言响应超时（已等待 2 分钟），请重试')), timeoutMs)
+          setTimeout(() => reject(new Error('AI 发言响应超时（已等待 3 分钟），请重试')), timeoutMs)
         );
 
         const res = await Promise.race([chatPromise, timeoutPromise]);
         console.log(`[Undercover] ${currentSpeaker.name} raw output:`, res.output);
-        const parsed = parseThoughtAndOutput(res.output);
+        const parsed = parseThoughtAndOutput(res.output, {
+          secretWord: currentSpeaker.word,
+          wordPair: gameState.wordPair,
+        });
         thought = parsed.thought;
         text = parsed.output
           .replace(/<\/?(?:thought|think|channel)[^>]*>/gi, '')
@@ -196,6 +196,10 @@ ${myHistoryContext}
           .trim()
           .replace(/^["“”'‘’]|["“”'‘’]$/g, '')
           .trim();
+
+        if (res.requestId) {
+          gemmaBridge.updateLogSpeech(res.requestId, text);
+        }
       } catch (err) {
         console.error(`[Undercover] Error for ${currentSpeaker.name}:`, err);
         if (isMountedRef.current) {
@@ -367,7 +371,7 @@ ${myHistoryContext}
 5. 必须在存活候选人（${candidateList}）中找出与你的词【${p.word}】或者全场大部分人描述偏差最大的一位。`;
 
         const voteThinkingInstruction = enableAiThinking
-          ? `\n可在 <thought> 标签内用平常大白话简要推演各位候选人的发言矛盾与复读可疑点（50字以内），最后在标签外输出你的最终投票 JSON：{"targetSeat": 候选人数字, "reason": "一句话理由"}`
+          ? `\n可在 <thought> 标签内推演各位候选人的发言矛盾与可疑点，推演完毕后必须在 </thought> 标签外输出你的最终投票 JSON：{"targetSeat": 候选人数字, "reason": "一句话理由"}`
           : '';
 
         const prompt = `现在进入第 ${gameState.round} 轮公投环节！存活候选人：${candidateList}。
@@ -376,18 +380,19 @@ ${fullHistory}
 【你的排查视角】：
 ${personalFocus}${voteThinkingInstruction}
 
-请按 JSON 格式输出你的投票和一句平常大白话指控理由（15-25字，指出具体常识出入，说人话，严禁扣虚浮帽子）：
+请按 JSON 格式在 </thought> 之后输出你的投票和一句平常大白话指控理由（15-25字，指出具体常识出入，说人话，严禁扣虚浮帽子）：
 {"targetSeat": 候选人座位数字, "reason": "指控理由（指出其在事物功能/常识/属性上的冲突，说大白话）"}`;
 
-        const voteTimeoutMs = enableAiThinking ? 120000 : 45000;
+        // 思考模式下超时时间放开至 3 分钟（180秒），避免 4K Tokens 深度推演时过早超时；非思考模式保持 45 秒
+        const voteTimeoutMs = enableAiThinking ? 180000 : 45000;
         const voteTimeoutPromise = new Promise<never>((_, reject) =>
-          setTimeout(() => reject(new Error('AI 投票响应超时')), voteTimeoutMs)
+          setTimeout(() => reject(new Error('AI 投票响应超时（已等待 3 分钟）')), voteTimeoutMs)
         );
 
         const chatPromise = chat({
           systemPrompt,
           prompt,
-          maxTokens: enableAiThinking ? 384 : 96,
+          maxTokens: enableAiThinking ? 4096 : 256,
           temperature: 0.7,
           enableThinking: enableAiThinking,
           message: `${p.name} 正在深度分析指控投票…`,
@@ -395,7 +400,10 @@ ${personalFocus}${voteThinkingInstruction}
 
         const res = await Promise.race([chatPromise, voteTimeoutPromise]);
 
-        const parsedVote = parseThoughtAndOutput(res.output);
+        const parsedVote = parseThoughtAndOutput(res.output, {
+          secretWord: p.word,
+          wordPair: gameState.wordPair,
+        });
         const aiVoteThought = parsedVote.thought;
         const candidateSource = parsedVote.output || aiVoteThought || '';
         const jsonMatch = candidateSource.match(/\{[\s\S]*?\}/);
@@ -416,6 +424,9 @@ ${personalFocus}${voteThinkingInstruction}
             reason: candidateSource.replace(/\{[\s\S]*?\}/, '').trim().slice(0, 30) || '其言论与大部队描述明显不合',
             thinking: aiVoteThought,
           };
+        }
+        if (res.requestId && aiVote) {
+          gemmaBridge.updateLogSpeech(res.requestId, `投给 ${aiVote.targetSeat}号: ${aiVote.reason}`);
         }
       } catch (err) {
         console.error(`[Undercover] Voting error for ${p.name}:`, err);

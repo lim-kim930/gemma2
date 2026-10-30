@@ -6,6 +6,24 @@ import { APPEARANCE_SYSTEM_PROMPT } from './core/appearance/prompt';
 import { parseAppearanceOutput } from './core/appearance/proposals';
 import { validateDocument } from './core/scene/schema';
 
+declare const __WASM_URL__: string | undefined;
+
+const DEFAULT_CDN_WASM_URL = 'https://cdn.jsdelivr.net/npm/@litert-lm/core@0.18.0/wasm/';
+
+async function resolveWasmRuntimeUrl(): Promise<string> {
+  if (typeof __WASM_URL__ !== 'undefined' && __WASM_URL__) {
+    return __WASM_URL__;
+  }
+  const localUrl = new URL('./', self.location.href).href;
+  try {
+    const probe = await fetch(new URL('litertlm_wasm_internal.js', localUrl).href, { method: 'HEAD' });
+    if (probe.ok) return localUrl;
+  } catch {
+    // Probe failed or file not present (e.g. Cloudflare Pages deploy), fallback to CDN
+  }
+  return DEFAULT_CDN_WASM_URL;
+}
+
 let engine: Engine | undefined;
 let conversation: Conversation | undefined;
 let runtimeLoaded = false;
@@ -25,7 +43,17 @@ self.onmessage = async ({ data }) => {
       if (engine) { await engine.delete(); engine = undefined; }
       if (!('gpu' in navigator)) throw new Error('此浏览器没有 WebGPU。请使用开启硬件加速的新版 Chrome / Edge，并通过 localhost 打开。');
       send('progress', { status: 'loading', message: '准备 WebGPU 与 WASM 运行时…', progress: 0 });
-      if (!runtimeLoaded) { await loadLiteRtLm(new URL('/runtime/', self.location.origin).href); runtimeLoaded = true; }
+      if (!runtimeLoaded) {
+        const wasmUrl = data.wasmUrl || await resolveWasmRuntimeUrl();
+        const base = wasmUrl.endsWith('/') ? wasmUrl : wasmUrl + '/';
+        // Explicitly intercept locateFile on Emscripten Module so WASM binary
+        // is fetched from base (e.g. CDN), NOT from self.location.href host.
+        (self as any).Module = {
+          locateFile: (path: string) => new URL(path, base).href,
+        };
+        await loadLiteRtLm(wasmUrl);
+        runtimeLoaded = true;
+      }
       let source: ReadableStream<Uint8Array>;
       let total: number;
       if (data.file) { source = (data.file as File).stream(); total = data.file.size; }
@@ -96,7 +124,7 @@ self.onmessage = async ({ data }) => {
           extra_context: { enable_thinking: Boolean(data.enableThinking) }
         },
         sessionConfig: {
-          maxOutputTokens: data.maxTokens || 1024,
+          maxOutputTokens: data.maxTokens || 4096,
           samplerParams: { type: SamplerType.GREEDY },
         },
       });

@@ -16,6 +16,7 @@ export interface ChatRequestOptions {
 }
 
 export interface ChatResponse {
+  requestId: string;
   output: string;
   seconds: number;
 }
@@ -61,6 +62,14 @@ export function extractThinkingAndSpeech(raw: string): { thinking?: string; spee
   if (channelMatch) {
     const thinking = channelMatch[1].trim();
     const speech = raw.replace(/<\|channel>thought[\s\S]*?<channel\|>/gi, '').trim();
+    return { thinking: thinking || undefined, speech };
+  }
+
+  // Match orphan close tag (e.g. thought text ending with </thought> or </think>)
+  const orphanClose = raw.match(/([\s\S]*?)(?:<\/thought>|<channel\|>|<\/think>)([\s\S]*)/i);
+  if (orphanClose) {
+    const thinking = orphanClose[1].replace(/^(?:<thought>|<think>|<\|channel>thought\s*)/i, '').trim();
+    const speech = orphanClose[2].trim();
     return { thinking: thinking || undefined, speech };
   }
 
@@ -161,7 +170,9 @@ class GemmaModelBridge {
         if (patch.output !== undefined) {
           const parsed = extractThinkingAndSpeech(patch.output);
           merged.thinking = parsed.thinking;
-          merged.speech = parsed.speech;
+          if (patch.speech === undefined && !log.speech) {
+            merged.speech = parsed.speech;
+          }
         }
         return merged;
       }
@@ -172,9 +183,23 @@ class GemmaModelBridge {
     }
   }
 
+  public updateLogSpeech(id: string, speech: string): void {
+    let updated = false;
+    this.logs = this.logs.map(log => {
+      if (log.id === id) {
+        updated = true;
+        return { ...log, speech };
+      }
+      return log;
+    });
+    if (updated) {
+      this.notify(l => l.onLogsChange?.(this.getLogs()));
+    }
+  }
+
   public getWorker(): Worker {
     if (this.worker) return this.worker;
-    const worker = new Worker('/runtime/model-worker.js');
+    const worker = new Worker(`${import.meta.env.BASE_URL}runtime/model-worker.js`);
     worker.onmessage = ({ data }) => {
       if (data.type === 'progress') {
         this.state = data.payload;
@@ -244,7 +269,7 @@ class GemmaModelBridge {
         });
         const pending = this.pendingChatPromises.get(requestId);
         if (pending) {
-          pending.resolve({ output, seconds });
+          pending.resolve({ requestId, output, seconds });
           this.pendingChatPromises.delete(requestId);
         }
       }

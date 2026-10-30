@@ -346,14 +346,30 @@ export function ModelInspectorDrawer({
                     <div className="output-block speech-block">
                       <div className="block-header">
                         <span>💬 公开输出 / 正文内容</span>
-                        <small>{(activeLog.speech || activeLog.output).length} 字符</small>
+                        <small>
+                          {activeLog.speech
+                            ? activeLog.speech.length
+                            : (activeLog.thinking ? 0 : (activeLog.output?.length || 0))} 字符
+                        </small>
                       </div>
                       <pre className="code-content speech-content">
-                        {activeLog.speech || activeLog.output || (
+                        {activeLog.speech ? (
+                          activeLog.speech
+                        ) : activeLog.thinking ? (
                           activeLog.status === 'streaming' ? (
-                            <span className="streaming-cursor">⟳ 正在生成中…</span>
+                            <span className="streaming-cursor">⟳ 正在深度推演思考中（尚未输出公开发言）…</span>
                           ) : (
-                            '（暂无输出内容）'
+                            <span style={{ color: '#fbbf24' }}>
+                              ⚠️ 模型在思考链阶段已结束（未在 &lt;thought&gt; 标签外部输出独立正文，游戏已智能兜底提取台词）
+                            </span>
+                          )
+                        ) : (
+                          activeLog.output || (
+                            activeLog.status === 'streaming' ? (
+                              <span className="streaming-cursor">⟳ 正在生成中…</span>
+                            ) : (
+                              '（暂无输出内容）'
+                            )
                           )
                         )}
                       </pre>

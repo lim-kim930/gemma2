@@ -1,5 +1,16 @@
 export type FeatureDimension = 'job' | 'neighbor' | 'secret';
 
+export const FEATURE_DIMENSION_LABELS: Record<FeatureDimension, string> = {
+  job: '职业',
+  neighbor: '邻里',
+  secret: '隐秘',
+};
+
+export function formatKnownDimensions(dimensions?: FeatureDimension[]): string {
+  if (!dimensions || dimensions.length === 0) return '全部';
+  return dimensions.map(d => FEATURE_DIMENSION_LABELS[d] || d).join('、');
+}
+
 export type HumanStateCondition = 'normal' | 'exhausted' | 'drunk' | 'irritable' | 'fever';
 
 export interface ResidentRecord {

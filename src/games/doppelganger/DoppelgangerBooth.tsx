@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { BookOpen, ArrowRight, ShieldAlert, HeartPulse, Sparkles, LoaderCircle, Settings, Zap } from 'lucide-react';
 import type { InspectorState } from './types';
+import { formatKnownDimensions } from './types';
 import {
   initInspector,
   resolveInspectorDecision,
@@ -493,7 +494,7 @@ ${
                   <div className="debrief-item">
                     <span className="debrief-label">情报掌握:</span>
                     <span className="debrief-content">
-                      已背熟 {visitor.knownDimensions?.join('、') || '全部'} 维度信息（因此能像真人一样应对相应问题！）
+                      已背熟 {formatKnownDimensions(visitor.knownDimensions)} 维度信息（因此能像真人一样应对相应问题！）
                     </span>
                   </div>
                   <div className="debrief-item">

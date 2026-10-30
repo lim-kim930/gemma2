@@ -5,6 +5,7 @@ import { initBattle, playCard, endPlayerTurn } from '../src/games/craft-spire/en
 import { CATALOG_ITEMS } from '../src/games/cyber-pawn/catalog';
 import { initPawnShop, submitOffer, confrontWithFlaw } from '../src/games/cyber-pawn/engine';
 import { RESIDENT_RECORDS, VISITORS_LIST, initInspector, handleInspectorQuestion, resolveInspectorDecision, createRandomVisitor } from '../src/games/social-deduction/registry';
+import { formatKnownDimensions, FEATURE_DIMENSION_LABELS } from '../src/games/doppelganger/types';
 import { initUndercoverGame, resolveVoting, formatGameHistoryPrompt, parseThoughtAndOutput, extractStreamedThoughtAndSpeech } from '../src/games/social-deduction/undercover';
 import { extractThinkingAndSpeech } from '../src/core/llm/modelBridge';
 
@@ -210,6 +211,14 @@ test('Game 3 Social Deduction: Dynamic Procedural Generation of Human States & D
   assert.equal(jobBlindDoppel.blindspot, 'job');
   assert.ok(jobBlindDoppel.knownDimensions?.includes('neighbor'));
   assert.ok(jobBlindDoppel.knownDimensions?.includes('secret'));
+
+  // 3. 验证情报维度在结算复盘中完全中文化，杜绝输出 job/neighbor/secret 英文原始枚举
+  assert.equal(formatKnownDimensions(['job', 'secret']), '职业、隐秘');
+  assert.equal(formatKnownDimensions(['neighbor', 'secret']), '邻里、隐秘');
+  assert.equal(formatKnownDimensions(['job', 'neighbor', 'secret']), '职业、邻里、隐秘');
+  assert.equal(formatKnownDimensions(undefined), '全部');
+  assert.equal(formatKnownDimensions(secretBlindDoppel.knownDimensions), '职业、邻里');
+  assert.equal(formatKnownDimensions(jobBlindDoppel.knownDimensions), '邻里、隐秘');
 });
 
 test('Game 3 Social Deduction: Undercover game role distribution and voting elimination', () => {
@@ -343,7 +352,36 @@ test('Game 3 Social Deduction: parseThoughtAndOutput extracts thought chain and 
   const res10 = parseThoughtAndOutput(raw10);
   assert.equal(res10.output, '超市里卖的几块钱一瓶，平时很常见。');
 
-  // 11. extractStreamedThoughtAndSpeech streaming separation
+  // 11. Model thinks in English, translates secret word to "Sweet and Spicy Sauce",
+  // and refines Chinese draft at the end, then runs out of tokens before closing thought:
+  const raw11 = `<thought>
+* Let's analyze: my secret word is "Sweet and Spicy Sauce" (甜辣酱).
+* I must avoid repeating others.
+* Wait, the prompt suggests "配套物品、使用工具或伴随动作".
+* "Squeezing it out" is a good action. "Dipping" is a good action.
+* Let's try: "Usually I just squeeze it out onto the food." (平实，大白话).
+* Refining the Chinese:
+* “我一般是直接把它挤到食物上面去的。” (15 characters) - Good.
+* “平时我经常拿它来蘸炸鸡或者薯条。” (16 characters) - Good.
+* “这个东西一般是装在瓶子里，盖子挺好拧的。” (19 characters) - Good.
+* Let's pick the "squeezing" or "dipping" one as it's very common.
+* “我一般是直接把它挤到食物上面去的。” (I usually just squeeze it onto the food.)
+* *Wait, let's double check the "no flowery language" rule.*
+</thought>`;
+  const res11 = parseThoughtAndOutput(raw11, {
+    secretWord: '甜辣酱',
+    wordPair: ['番茄酱', '甜辣酱'],
+  });
+  assert.notEqual(res11.output, 'Sweet and Spicy Sauce', 'Must never extract English translation of secret word!');
+  assert.notEqual(res11.output, '甜辣酱', 'Must never blurt out secret word!');
+  assert.equal(res11.output, '我一般是直接把它挤到食物上面去的。', 'Must extract the final refined Chinese candidate speech!');
+
+  // 12. If output is empty and thought only has the model's own words, keep the model's actual words
+  const raw12 = '<thought>I think it is awesome</thought>';
+  const res12 = parseThoughtAndOutput(raw12);
+  assert.equal(res12.output, 'I think it is awesome', 'Keep NPC actual voice without forcing Chinese');
+
+  // 13. extractStreamedThoughtAndSpeech streaming separation
   // Stream state 1: AI is currently inside <thought> -> speech must be empty string!
   const stream1 = extractStreamedThoughtAndSpeech('<thought>我正在思考中，不能让任何人察觉我是学霸');
   assert.equal(stream1.thinking, '我正在思考中，不能让任何人察觉我是学霸');

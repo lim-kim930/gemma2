@@ -272,8 +272,17 @@ export function resolveVoting(
   };
 }
 
+export interface ParseThoughtOptions {
+  secretWord?: string;
+  wordPair?: [string, string];
+  forbiddenWords?: string[];
+}
+
 // 从大模型返回结果中剥离思考链与公开发言
-export function parseThoughtAndOutput(raw: string): { thought?: string; output: string } {
+export function parseThoughtAndOutput(
+  raw: string,
+  options?: ParseThoughtOptions
+): { thought?: string; output: string } {
   let thought: string | undefined;
   let output = raw.trim();
 
@@ -338,23 +347,99 @@ export function parseThoughtAndOutput(raw: string): { thought?: string; output: 
     .replace(/^["“”'‘’]|["“”'‘’]$/g, '')
     .trim();
 
-  // 4. 容错兜底：如果 output 为空但 thought 存在，自动从 thought 中智能提取发言台词
+  // 4. 容错兜底：仅当 output 为空但 thought 存在时，才从 thought 中智能反向提取台词
   if (!output && thought) {
-    // 优先提取 thought 中带引号的台词：“...” 或 "..."
-    const quoteMatch = thought.match(/“([^”]{2,80})”/) || thought.match(/"([^"]{2,80})"/);
-    if (quoteMatch) {
-      output = quoteMatch[1].trim();
-    } else {
-      // 提取“发言[：:]...”或“台词[：:]...”或“我说[：:]...”
-      const speechLabelMatch = thought.match(/(?:公开发言|发言|台词|结论|一句话|我说|我说过|决定说)[：:]\s*([^\n]+)/);
-      if (speechLabelMatch) {
-        output = speechLabelMatch[1].trim();
-      } else {
-        // 取 thought 的最后一句有实质内容的句子
-        const sentences = thought.split(/[。\n！？!]/).map(s => s.trim()).filter(Boolean);
-        output = sentences.at(-1) || thought.slice(-40).trim();
+    // 构建违禁词清单（包含秘密词和词对）
+    const forbidden = new Set<string>();
+    if (options?.secretWord) forbidden.add(options.secretWord.toLowerCase().trim());
+    if (options?.wordPair) {
+      if (options.wordPair[0]) forbidden.add(options.wordPair[0].toLowerCase().trim());
+      if (options.wordPair[1]) forbidden.add(options.wordPair[1].toLowerCase().trim());
+    }
+    if (options?.forbiddenWords) {
+      for (const w of options.forbiddenWords) {
+        if (w) forbidden.add(w.toLowerCase().trim());
       }
     }
+
+    const isForbidden = (cand: string): boolean => {
+      const lower = cand.toLowerCase().trim();
+      for (const f of forbidden) {
+        if (f && (lower === f || lower.includes(f))) return true;
+      }
+      return false;
+    };
+
+    // 4.1 优先反向提取 thought 末尾的意向发言标记（从后往前）
+    const explicitIntentMatches = Array.from(
+      thought.matchAll(/(?:最终决定|台词|公开发言|发言|最终台词|决定说|我就说|我说过|我说|可以说|尝试说|说这句|结论|一句话)[：:\s]*[“"「]?([^”"「\n]{2,80})[”"」]?/gi)
+    );
+    for (let i = explicitIntentMatches.length - 1; i >= 0; i--) {
+      const cand = explicitIntentMatches[i][1]?.trim();
+      if (cand && !isForbidden(cand)) {
+        output = cand;
+        break;
+      }
+    }
+
+    // 4.2 优先反向扫描 thought 中出现的对话引号（“...” 或 「...」）
+    if (!output) {
+      const chineseQuotes: string[] = [];
+      const cQuoteRegex = /(?:“([^”]{2,80})”|「([^」]{2,80})」)/g;
+      let m: RegExpExecArray | null;
+      while ((m = cQuoteRegex.exec(thought)) !== null) {
+        const text = m[1] || m[2];
+        if (text) chineseQuotes.push(text.trim());
+      }
+      for (let i = chineseQuotes.length - 1; i >= 0; i--) {
+        const cand = chineseQuotes[i];
+        if (cand && !isForbidden(cand)) {
+          output = cand;
+          break;
+        }
+      }
+    }
+
+    // 4.3 若无对话引号，再反向扫描英文直引号内容（"..."）
+    if (!output) {
+      const asciiQuotes: string[] = [];
+      const aQuoteRegex = /"([^"]{2,80})"/g;
+      let m: RegExpExecArray | null;
+      while ((m = aQuoteRegex.exec(thought)) !== null) {
+        if (m[1]) asciiQuotes.push(m[1].trim());
+      }
+      for (let i = asciiQuotes.length - 1; i >= 0; i--) {
+        const cand = asciiQuotes[i];
+        if (cand && !isForbidden(cand)) {
+          output = cand;
+          break;
+        }
+      }
+    }
+
+    // 4.3 若无引号，截取 thought 倒数句子中不含秘密词的内容
+    if (!output) {
+      const sentences = thought
+        .split(/[。\n！？!\r]/)
+        .map(s => s.trim().replace(/^[*#\-\s"“”'‘’]+|[*#\-\s"“”'‘’]+$/g, ''))
+        .filter(s => s.length >= 2 && s.length <= 60);
+      for (let i = sentences.length - 1; i >= 0; i--) {
+        if (!isForbidden(sentences[i])) {
+          output = sentences[i];
+          break;
+        }
+      }
+    }
+
+    // 4.4 最终直接取 thought 最后一句话的原声，绝不替换为任何死板预设模板
+    if (!output) {
+      const fallbackSentences = thought
+        .split(/[。\n！？!\r]/)
+        .map(s => s.trim().replace(/^[*#\-\s"“”'‘’]+|[*#\-\s"“”'‘’]+$/g, ''))
+        .filter(Boolean);
+      output = fallbackSentences.at(-1) || thought.slice(-40).trim();
+    }
+
     output = output
       .replace(/<\/?(?:thought|think|channel)[^>]*>/gi, '')
       .replace(/<\|channel>[^>\n]*|<channel\|>/gi, '')
