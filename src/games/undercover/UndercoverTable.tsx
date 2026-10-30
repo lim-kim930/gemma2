@@ -5,6 +5,8 @@ import {
   initUndercoverGame,
   initUndercoverGameFromScript,
   generateUndercoverScript,
+  generatePuzzleForTheme,
+  startNewGameWithSameTheme,
   getClockwiseSpeakingOrder,
   generateRandomSpeakingOrder,
   PRESET_SCRIPTS,
@@ -34,11 +36,12 @@ export function UndercoverTable({ hasModel = false, onOpenModel }: UndercoverTab
   const [isAiGenerating, setIsAiGenerating] = useState(false);
   const [streamedText, setStreamedText] = useState('');
   const [streamedThinking, setStreamedThinking] = useState('');
-  const [enableAiThinking, setEnableAiThinking] = useState(true);
+  const [enableAiThinking, setEnableAiThinking] = useState(false);
 
   // AI 剧本工坊状态（动态出题 & NPC捏人）
   const [showScriptWorkshop, setShowScriptWorkshop] = useState(false);
   const [isGeneratingScript, setIsGeneratingScript] = useState(false);
+  const [isRegeneratingPuzzle, setIsRegeneratingPuzzle] = useState(false);
   const [generatingStep, setGeneratingStep] = useState<number>(1);
   const [selectedThemeIdea, setSelectedThemeIdea] = useState<string>('深夜便利店');
   const [customThemeInput, setCustomThemeInput] = useState<string>('');
@@ -81,12 +84,27 @@ export function UndercoverTable({ hasModel = false, onOpenModel }: UndercoverTab
     : alivePlayers[gameState.currentSpeakerIndex]?.seatNumber;
   const currentSpeaker = gameState.players.find(p => p.seatNumber === currentSpeakerSeat);
 
+  const historyPanelRef = useRef<HTMLDivElement>(null);
+
   useEffect(() => {
     isMountedRef.current = true;
     return () => {
       isMountedRef.current = false;
     };
   }, []);
+
+  useEffect(() => {
+    if (!showHistoryPanel) return;
+    const handleClickOutside = (e: MouseEvent) => {
+      const target = e.target as HTMLElement;
+      if (historyPanelRef.current?.contains(target)) return;
+      if (target.closest('.history-toggle-btn')) return;
+      if (target.closest('.modal-backdrop') || target.closest('.thinking-modal-card')) return;
+      setShowHistoryPanel(false);
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, [showHistoryPanel]);
 
   // Auto-progress AI speech if it's an AI's turn and game has started
   useEffect(() => {
@@ -154,9 +172,10 @@ ${othersPastSpeeches.map(s => `  - ${s.speakerName}（${s.seatNumber}号）：�
 4. 长度控制：直接输出一句 10~25 字的大白话，不要带书名号或引号，不要客套打招呼。`;
 
         const thinkingInstruction = enableAiThinking
-          ? `\n4. 【内心推演与立即收敛要求】：
-- 在 <thought> 标签内简要推演局势与切入点（控制在 150 字以内）。
-- 【⚠️ 关键终止规则】：草拟好台词并确认未泄露秘密词后，必须立刻输出 </thought> 闭合标签，严禁在内部反复兜圈或多轮重复检查！闭合后立即对大家说出台词。`
+          ? `\n4. 【内心推演与公开发言格式】：
+- 在 <thought> 标签内简要推演局势与切入点（草拟好后直接闭合，严禁逐字数数或反复多轮纠结！）。
+- 【⚠️ 核心输出要求】：闭合 </thought> 之后，必须单独另起一行，以【发言：...】直接输出你对大家说的台词（10-25字），格式如下：
+发言：你的台词内容`
           : '';
 
         const prompt = `现在是【第 ${gameState.round} 轮发言】。
@@ -168,7 +187,7 @@ ${myHistoryContext}
 1. 建议全新切入维度：${angleHint}。
 2. 避开重复：凡是别人已讲过的特征，你都必须避开，提供一个全新的独立观察。
 3. 用一句普通生活经验大白话（10~25字），绝对不要文艺做作修辞，严禁出现秘密词【${currentSpeaker.word}】！${thinkingInstruction}
-请作为【${currentSpeaker.name}】，拟定台词后立即闭合 </thought>，并在闭合后说出你这轮的一句平常台词：`;
+请作为【${currentSpeaker.name}】，推演完毕后立即闭合 </thought>，并在闭合后直接输出【发言：你的平常台词】：`;
 
         const chatPromise = chat({
           systemPrompt,
@@ -360,6 +379,43 @@ ${myHistoryContext}
     setTimeout(() => setScriptNotice(null), 6000);
   };
 
+  // 保留当前场景设定与同桌 NPC 角色人设，仅让 AI 重新构思新词对谜题
+  const handleRegeneratePuzzleSameTheme = async () => {
+    if (isRegeneratingPuzzle || isGeneratingScript) return;
+    setIsRegeneratingPuzzle(true);
+    try {
+      const currentTheme = gameState.theme || '日常生活百态';
+      const excludePairs: [string, string][] = [gameState.wordPair];
+      const npcNames = gameState.players.filter(p => p.isAI).map(p => `${p.name}(${p.title})`);
+
+      const result = await generatePuzzleForTheme(
+        chat,
+        currentTheme,
+        excludePairs,
+        npcNames
+      );
+
+      activeTurnRef.current = null;
+      setStreamedText('');
+      setStreamedThinking('');
+      setIsAiGenerating(false);
+      setIsVoting(false);
+      setVotingProgress(null);
+      setAiError(null);
+      setShowSecretWord(false);
+
+      const nextState = startNewGameWithSameTheme(gameState, result.wordPair);
+      setGameState(nextState);
+      setScriptNotice(`✨ 已保留场景【${currentTheme}】与同桌好友！AI 已重新构思新谜题，卧底与阵营已重新洗牌开局！`);
+      setTimeout(() => setScriptNotice(null), 8000);
+    } catch (err) {
+      console.error('[Undercover] Failed to regenerate puzzle for same theme:', err);
+      setScriptNotice('⚠️ 生成新谜题遇到异常，请重试或切换场景。');
+    } finally {
+      setIsRegeneratingPuzzle(false);
+    }
+  };
+
   const handleRetryAiTurn = () => {
     setAiError(null);
     activeTurnRef.current = null;
@@ -480,7 +536,7 @@ ${personalFocus}${voteThinkingInstruction}
           systemPrompt,
           prompt,
           maxTokens: enableAiThinking ? 2048 : 256,
-          temperature: enableAiThinking ? 0.8 : 0.6,
+          temperature: 1.0,
           topP: 0.95,
           topK: 64,
           enableThinking: enableAiThinking,
@@ -690,9 +746,12 @@ ${personalFocus}${voteThinkingInstruction}
           </button>
 
           <button
-            className="secondary-btn"
+            className="secondary-btn history-toggle-btn"
             style={{ fontSize: '11px', padding: '6px 10px', height: 'auto' }}
-            onClick={() => setShowHistoryPanel(v => !v)}
+            onClick={() => setShowHistoryPanel(v => {
+              if (!v) setScriptNotice(null);
+              return !v;
+            })}
           >
             <BookOpen size={13} />
             对局复盘 (发言 & 投票) {showHistoryPanel ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
@@ -736,10 +795,11 @@ ${personalFocus}${voteThinkingInstruction}
         </div>
       )}
 
-      {/* 全场对局回顾看板 (发言实录 & 投票指控) */}
+      {/* 全场对局回顾看板 (发言实录 & 投票指控)：浮动层，绝不挤占下方圆桌高度 */}
       {showHistoryPanel && (
-        <div className="history-log-panel">
-          <div className="history-panel-header">
+        <div className="history-log-panel-anchor">
+          <div ref={historyPanelRef} className="history-log-panel">
+            <div className="history-panel-header">
             <div className="history-header-title">
               <BookOpen size={14} style={{ color: '#ecc98b' }} />
               <span>全场对局复盘看板</span>
@@ -846,6 +906,7 @@ ${personalFocus}${voteThinkingInstruction}
             </div>
           )}
         </div>
+      </div>
       )}
 
       {/* 圆桌 5 座位竞技场 */}
@@ -1118,19 +1179,57 @@ ${personalFocus}${voteThinkingInstruction}
         ) : null}
 
         {gameState.phase !== 'ready' && (
-          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-            <button className="secondary-btn" onClick={handleRestart}>
-              <RotateCcw size={14} /> 换一组词重新开局
+          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
+            <button
+              className="secondary-btn"
+              onClick={handleRegeneratePuzzleSameTheme}
+              disabled={isRegeneratingPuzzle || isGeneratingScript}
+              title="保留当前同桌 NPC 角色人设与场景设定，让 AI 重新构思一组新词对谜题重开"
+            >
+              {isRegeneratingPuzzle ? (
+                <>
+                  <LoaderCircle className="spin" size={14} /> 构思新词中…
+                </>
+              ) : (
+                <>
+                  <RotateCcw size={14} /> 保留【{gameState.theme || '当前场景'}】换新题
+                </>
+              )}
             </button>
             <button
               className="secondary-btn"
               style={{ color: '#eed4a8', borderColor: '#765538' }}
-              onClick={() => {
-                handleRestart();
-                setShowScriptWorkshop(true);
-              }}
+              onClick={() => handleGenerateAiScript()}
+              disabled={isGeneratingScript || isRegeneratingPuzzle}
+              title="让 AI 随机换一个全新情景主题，并捏 4 位全新同桌 NPC 角色"
             >
-              <Sparkles size={14} style={{ color: '#ddb37c' }} /> 🎭 AI 剧本工坊 (换新主题 & 捏人)
+              {isGeneratingScript ? (
+                <>
+                  <LoaderCircle className="spin" size={14} /> 构思新场景中…
+                </>
+              ) : (
+                <>
+                  <Sparkles size={14} style={{ color: '#ddb37c' }} /> 换全新场景 (AI 捏新角色)
+                </>
+              )}
+            </button>
+            <button
+              className="secondary-btn"
+              style={{ color: '#d8b98b' }}
+              onClick={() => setShowScriptWorkshop(true)}
+              disabled={isGeneratingScript || isRegeneratingPuzzle}
+              title="打开剧本工坊，自主挑选或输入指定主题"
+            >
+              <Palette size={14} /> 剧本工坊
+            </button>
+            <button
+              className="secondary-btn"
+              onClick={handleRestart}
+              disabled={isGeneratingScript || isRegeneratingPuzzle}
+              title="从内置 30 组经典词对 0 秒秒开"
+              style={{ opacity: 0.8 }}
+            >
+              <Zap size={14} /> 预设秒开
             </button>
           </div>
         )}
@@ -1223,9 +1322,53 @@ ${personalFocus}${voteThinkingInstruction}
               真实卧底是：
               【{gameState.players.find(p => p.role === 'undercover')?.name}】！
             </p>
-            <button className="primary-btn" onClick={handleRestart}>
-              再来一局秒开推理 <ArrowRight size={15} />
-            </button>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', marginTop: '16px' }}>
+              <div style={{ display: 'flex', gap: '10px', justifyContent: 'center', flexWrap: 'wrap' }}>
+                <button
+                  className="primary-btn"
+                  onClick={handleRegeneratePuzzleSameTheme}
+                  disabled={isRegeneratingPuzzle || isGeneratingScript}
+                  title="保留当前同桌好友与场景，让 AI 构思一组新词对再来一局"
+                >
+                  {isRegeneratingPuzzle ? (
+                    <>
+                      <LoaderCircle className="spin" size={15} /> 正在构思本场景新谜题…
+                    </>
+                  ) : (
+                    <>
+                      <RotateCcw size={15} /> 保留【{gameState.theme || '当前场景'}】· 换新谜题开局
+                    </>
+                  )}
+                </button>
+                <button
+                  className="primary-btn"
+                  style={{ background: 'linear-gradient(135deg, #a05a2c, #733c16)' }}
+                  onClick={() => handleGenerateAiScript()}
+                  disabled={isGeneratingScript || isRegeneratingPuzzle}
+                  title="让 AI 随机切换全新主题场景，捏 4 位全新 NPC 开局"
+                >
+                  {isGeneratingScript ? (
+                    <>
+                      <LoaderCircle className="spin" size={15} /> 正在构思全新主题剧本…
+                    </>
+                  ) : (
+                    <>
+                      <Sparkles size={15} /> 切换全新场景 · AI 捏新角色
+                    </>
+                  )}
+                </button>
+              </div>
+              <div style={{ display: 'flex', gap: '8px', justifyContent: 'center', flexWrap: 'wrap' }}>
+                <button
+                  className="secondary-btn"
+                  onClick={handleRestart}
+                  disabled={isGeneratingScript || isRegeneratingPuzzle}
+                  style={{ fontSize: '12px', padding: '5px 12px', opacity: 0.85 }}
+                >
+                  经典预设词秒开 <ArrowRight size={13} />
+                </button>
+              </div>
+            </div>
           </div>
         </div>
       )}

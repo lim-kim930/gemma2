@@ -24,7 +24,7 @@ export function DoppelgangerBooth({ hasModel = false, onOpenModel }: Doppelgange
   const [state, setState] = useState<InspectorState>(initInspector);
   const [customQuestion, setCustomQuestion] = useState('');
   const [isAsking, setIsAsking] = useState(false);
-  const [enableAiThinking, setEnableAiThinking] = useState(true);
+  const [enableAiThinking, setEnableAiThinking] = useState(false);
   const [streamedThinking, setStreamedThinking] = useState('');
   const [activeThinkingModal, setActiveThinkingModal] = useState<{
     title: string;

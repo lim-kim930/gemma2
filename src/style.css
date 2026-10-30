@@ -129,7 +129,9 @@ button.brand:hover{background:rgba(0,0,0,.03)}
 
 .thinking-block{border-color:#ecdcb9;background:#fdfcf7}
 .thinking-header{background:#f9f2e3;color:#946424}
-.thinking-brain-icon{color:#b67c32}
+.thinking-title{display:inline-flex;align-items:center;gap:6px;line-height:1}
+.thinking-title b{line-height:1}
+.thinking-brain-icon{color:#b67c32;display:block;flex-shrink:0;transform:translateY(-0.5px)}
 .speech-block{border-color:#d5e5cf}
 .speech-block .block-header{background:#edf6e9;color:#466f38}
 .raw-output-block{border-color:#cfd6c7;background:#2b332b}
@@ -148,3 +150,11 @@ button.brand:hover{background:rgba(0,0,0,.03)}
   .drawer-timeline-bar{padding:8px 12px}
   .drawer-body{padding:14px}
 }
+
+/* Utility fallbacks */
+.flex{display:flex}
+.inline-flex{display:inline-flex}
+.items-center{align-items:center}
+.gap-1{gap:4px}
+.gap-1\.5{gap:6px}
+.gap-2{gap:8px}

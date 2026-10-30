@@ -16,6 +16,8 @@ import {
   parseScriptJson,
   buildScriptPrompt,
   generateUndercoverScript,
+  generatePuzzleForTheme,
+  startNewGameWithSameTheme,
   generateRandomSpeakingOrder,
   PRESET_SCRIPTS,
 } from '../src/games/social-deduction/undercover';
@@ -439,6 +441,30 @@ test('Game 3 Social Deduction: parseThoughtAndOutput extracts thought chain and 
     '闻着挺浓郁的，吃起来感觉特别顶饱。',
     'Must extract the intended Chinese dialogue, rejecting "no greeting" / "no quotes" rule labels'
   );
+
+  // 15. Model brainstorms noun fragments like "这种品牌", "这玩意" at the end of thought
+  // but previously formed a complete sentence; parser must extract the full sentence rather than noun fragments
+  const raw15 = `<thought>
+* Role: 小胖 (Player 4).
+* Secret Word: 烧火狼.
+* "去大超市的生鲜柜旁边，经常能看到这种肉。" (19 chars).
+* "很多家庭现在都喜欢把这种产品放进冷冻室里。" (20 chars).
+* "产品" (Product) or "这玩意" (This thing) or "这种品牌" (This brand).
+* "这种品牌" is very good for a brand name like Shaohualang.
+* Me: Supermarket/Frozen (Location/Storage).
+</thought>`;
+  const res15 = parseThoughtAndOutput(raw15, {
+    secretWord: '烧火狼',
+    wordPair: ['烧火狼', '草原红太阳'],
+  });
+  assert.notEqual(res15.output, '这种品牌', 'Must never extract isolated noun fragments like "这种品牌"!');
+  assert.notEqual(res15.output, '这玩意', 'Must never extract noun fragments like "这玩意"!');
+  assert.notEqual(res15.output, '产品', 'Must never extract noun fragments like "产品"!');
+  assert.equal(
+    res15.output,
+    '很多家庭现在都喜欢把这种产品放进冷冻室里。',
+    'Must extract the full refined sentence from thought'
+  );
 });
 
 test('Model Inspector: extractThinkingAndSpeech correctly isolates thought channel from speech', () => {
@@ -629,6 +655,50 @@ test('Game 3 Social Deduction: AI script generator produces dynamic word pairs a
   const brokenChat = async () => ({ output: '无法生成 JSON，发生了内部错误' });
   const fallbackRes = await generateUndercoverScript(brokenChat, '损坏测试');
   assert.ok(PRESET_SCRIPTS.some(p => p.theme === fallbackRes.theme), 'Must fall back to a preset script');
+});
+
+test('Game 3 Social Deduction: generatePuzzleForTheme and startNewGameWithSameTheme preserves NPCs while regenerating puzzles', async () => {
+  const scriptJson = JSON.stringify({
+    theme: '深夜便利店',
+    wordPair: ['关东煮', '麻辣烫'],
+    npcs: [
+      { seatNumber: 1, name: '小陈', title: '值班店员', avatarEmoji: '🏪', personality: '大白话' },
+      { seatNumber: 2, name: '阿杰', title: '减脂夜跑', avatarEmoji: '🏃‍♂️', personality: '大白话' },
+      { seatNumber: 3, name: '强哥', title: '外卖老哥', avatarEmoji: '🛵', personality: '大白话' },
+      { seatNumber: 4, name: '菲菲', title: '合租女孩', avatarEmoji: '🥢', personality: '大白话' },
+    ],
+  });
+  const parsed = parseScriptJson(scriptJson)!;
+  const game = initUndercoverGameFromScript(parsed);
+
+  assert.equal(game.theme, '深夜便利店');
+  assert.equal(game.players.find(p => p.seatNumber === 1)?.name, '小陈');
+
+  // Test startNewGameWithSameTheme with a new word pair
+  const newGame = startNewGameWithSameTheme(game, ['三角饭团', '肉夹馍']);
+  assert.equal(newGame.theme, '深夜便利店');
+  assert.deepEqual(newGame.wordPair, ['三角饭团', '肉夹馍']);
+  assert.equal(newGame.players.length, 5);
+  // NPCs are preserved!
+  assert.equal(newGame.players.find(p => p.seatNumber === 1)?.name, '小陈');
+  assert.equal(newGame.players.find(p => p.seatNumber === 2)?.name, '阿杰');
+  assert.equal(newGame.players.find(p => p.seatNumber === 3)?.name, '强哥');
+  assert.equal(newGame.players.find(p => p.seatNumber === 4)?.name, '菲菲');
+  assert.equal(newGame.players.find(p => p.seatNumber === 5)?.name, '阿华');
+
+  // One player is undercover and holds undercover word
+  const undercovers = newGame.players.filter(p => p.role === 'undercover');
+  assert.equal(undercovers.length, 1);
+  const civilians = newGame.players.filter(p => p.role === 'civilian');
+  assert.equal(civilians.length, 4);
+
+  // Test generatePuzzleForTheme
+  const mockChat = async () => ({
+    output: '{"wordPair": ["蒸包", "烤肠"], "commonTraits": "便利店热柜食物", "differenceTraits": "包子面食烤肠肉食"}',
+  });
+  const puzzle = await generatePuzzleForTheme(mockChat, '深夜便利店', [['关东煮', '麻辣烫']], ['小陈', '阿杰']);
+  assert.deepEqual(puzzle.wordPair, ['蒸包', '烤肠']);
+  assert.equal(puzzle.commonTraits, '便利店热柜食物');
 });
 
 test('Game 3 Social Deduction: Speaking order starts randomly, preserves fixed start seat across rounds, and flows clockwise', () => {

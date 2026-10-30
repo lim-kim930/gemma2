@@ -340,7 +340,7 @@ export function ModelInspectorDrawer({
                     {activeLog.thinking && (
                       <div className="output-block thinking-block">
                         <div className="block-header thinking-header">
-                          <span className="flex items-center gap-1.5">
+                          <span className="thinking-title">
                             <Brain size={14} className="thinking-brain-icon" />
                             <b>深度推演思考链 (&lt;thought&gt;)</b>
                           </span>

@@ -639,6 +639,134 @@ export async function generateUndercoverScript(
   return PRESET_SCRIPTS[Math.floor(Math.random() * PRESET_SCRIPTS.length)];
 }
 
+// 围绕当前已有场景主题与NPC同桌，仅让 AI 重新构思高平衡度新词对谜题
+export async function generatePuzzleForTheme(
+  chatFn: (args: {
+    systemPrompt: string;
+    prompt: string;
+    maxTokens?: number;
+    temperature?: number;
+    enableThinking?: boolean;
+    message?: string;
+    seed?: number;
+  }) => Promise<{ output: string; requestId?: string }>,
+  currentTheme: string = '日常生活',
+  excludeWordPairs: [string, string][] = [],
+  npcNames: string[] = []
+): Promise<{ wordPair: [string, string]; commonTraits?: string; differenceTraits?: string }> {
+  const excludeText = excludeWordPairs.length
+    ? `\n【严禁重复此前出过的词对】：此前该场景已出过的词包括：${excludeWordPairs.map(p => `【${p[0]} vs ${p[1]}】`).join('、')}，必须构思完全不同的一对新事物！`
+    : '';
+  const npcText = npcNames.length ? `，同桌玩家包括：${npcNames.join('、')}` : '';
+
+  const systemPrompt = `你是一名资深桌游出题专家，专为5人桌游《谁是卧底》生成高水平词对谜题。
+当前游戏场景主题是【${currentTheme}】${npcText}。
+你的任务是在该特定场景背景下，构思一对极具生活迷惑性、平衡对等的全新【词对】。
+
+【词对必须严格遵循的四大铁律】：
+1. 【必须紧扣当前主题场景【${currentTheme}】】：词对必须是该场景下极其常见、大家都有生活经验的事物。
+2. 【绝对严禁同义词/近义词】：严禁出现完全同质的事物（如“土豆与马铃薯”）。
+3. 【绝对严禁差异过大】：严禁毫无交集的事物（如“大象与飞机”）。
+4. 【概念必须对称】：大类与小类对称。${excludeText}
+
+【输出格式铁律】：
+必须只输出合法纯 JSON 对象，格式如下：
+{
+  "wordPair": ["平民词", "卧底词"],
+  "commonTraits": "两者的大量共同经验（10-20字）",
+  "differenceTraits": "两者的客观区别点（10-20字）"
+}`;
+
+  const prompt = `请围绕当前场景【${currentTheme}】，构思一组完全不同于以往的高平衡度全新词对，直接输出纯 JSON：
+{"wordPair": ["平民词", "卧底词"], "commonTraits": "共同点", "differenceTraits": "区别点"}`;
+
+  try {
+    const timeoutPromise = new Promise<never>((_, reject) => {
+      setTimeout(() => reject(new Error('AI 生成谜题超时（45秒）')), 45000);
+    });
+
+    const callPromise = chatFn({
+      systemPrompt,
+      prompt,
+      maxTokens: 512,
+      temperature: 0.9,
+      enableThinking: false,
+      seed: Math.floor(Math.random() * 2147483647),
+      message: `AI 导演正在为【${currentTheme}】构思新谜题词对…`,
+    });
+
+    const res = await Promise.race([callPromise, timeoutPromise]);
+    const clean = res.output
+      .replace(/<\|channel>thought[\s\S]*?<channel\|>/gi, '')
+      .replace(/<thought>[\s\S]*?<\/thought>/gi, '')
+      .replace(/<think>[\s\S]*?<\/think>/gi, '')
+      .trim();
+
+    const startIdx = clean.indexOf('{');
+    const endIdx = clean.lastIndexOf('}');
+    if (startIdx !== -1 && endIdx > startIdx) {
+      const data = JSON.parse(clean.slice(startIdx, endIdx + 1));
+      if (Array.isArray(data.wordPair) && data.wordPair.length === 2) {
+        const w0 = String(data.wordPair[0]).trim();
+        const w1 = String(data.wordPair[1]).trim();
+        if (w0 && w1 && w0 !== w1) {
+          return {
+            wordPair: [w0, w1],
+            commonTraits: data.commonTraits ? String(data.commonTraits).slice(0, 100) : undefined,
+            differenceTraits: data.differenceTraits ? String(data.differenceTraits).slice(0, 100) : undefined,
+          };
+        }
+      }
+    }
+  } catch (err) {
+    console.error('[Undercover] Error generating puzzle for theme:', err);
+  }
+
+  // Graceful fallback to a random word pair
+  const fallback = WORD_PAIRS[Math.floor(Math.random() * WORD_PAIRS.length)];
+  return { wordPair: fallback };
+}
+
+// 在保留同桌 NPC 角色人设（性格、Emoji、座位、排查侧重）与场景主题的前提下，用新词对重置并启动新局
+export function startNewGameWithSameTheme(
+  currentState: UndercoverState,
+  newWordPair: [string, string]
+): UndercoverState {
+  const isSwapped = Math.random() < 0.5;
+  const civilianWord = isSwapped ? newWordPair[1] : newWordPair[0];
+  const undercoverWord = isSwapped ? newWordPair[0] : newWordPair[1];
+
+  // 重新随机抽取 1 个卧底座位（1..5）
+  const undercoverSeat = Math.floor(Math.random() * 5) + 1;
+
+  // 保留所有玩家的原有人设与配置（名字、性格、Emoji、排查侧重 suspectFocus 全部原封不动保留！）
+  const players: SeatPlayer[] = currentState.players.map(p => ({
+    ...p,
+    role: p.seatNumber === undercoverSeat ? 'undercover' : 'civilian',
+    word: p.seatNumber === undercoverSeat ? undercoverWord : civilianWord,
+    isEliminated: false,
+    votesReceived: 0,
+  }));
+
+  const aliveSeats = players.map(p => p.seatNumber);
+  const startSeat = aliveSeats[Math.floor(Math.random() * aliveSeats.length)];
+  const speakingOrder = getClockwiseSpeakingOrder(aliveSeats, startSeat);
+
+  return {
+    round: 1,
+    wordPair: newWordPair,
+    theme: currentState.theme,
+    players,
+    currentSpeakerIndex: 0,
+    firstSpeakerSeat: startSeat,
+    speakingOrder,
+    speeches: [],
+    phase: 'ready',
+    revealedRole: false,
+    voteHistory: [],
+  };
+}
+
 // Format complete game history into human-readable prompt
 export function formatGameHistoryPrompt(state: UndercoverState): string {
   if (!state.speeches.length && (!state.voteHistory || !state.voteHistory.length)) {
@@ -877,8 +1005,9 @@ export function parseThoughtAndOutput(
       const lower = cand.toLowerCase().trim();
       // 1. 若处于对局环境（指定了秘密词），台词必须包含中文字符，杜绝提取英文自检规则（如 "no quotes" 等）
       if (options?.secretWord && !/[\u4e00-\u9fa5]/.test(cand)) return true;
-      // 2. 过滤常见的思考反思词与规则标记
+      // 2. 过滤常见的思考反思词、规则标记与孤立代词片段（如 "这种品牌"、"产品" 等）
       if (/^(?:no\s+|option\s*\d|rule\s*\d|good|wait|sounds\s+like|let's|length|chars)/i.test(lower)) return true;
+      if (options?.secretWord && /^(?:这种|那类|这套|这件)?(?:品牌|产品|玩意|东西|牌子|食物|物品)$/.test(lower)) return true;
       // 3. 严禁包含或等同于秘密词与词对
       for (const f of forbidden) {
         if (f && (lower === f || lower.includes(f))) return true;
@@ -907,11 +1036,21 @@ export function parseThoughtAndOutput(
         const text = m[1] || m[2];
         if (text) chineseQuotes.push(text.trim());
       }
+      // 优先提取 8~45 字的完整生活台词句
       for (let i = chineseQuotes.length - 1; i >= 0; i--) {
         const cand = chineseQuotes[i];
-        if (cand && !isForbidden(cand)) {
+        if (cand && cand.length >= 8 && cand.length <= 45 && !isForbidden(cand)) {
           output = cand;
           break;
+        }
+      }
+      if (!output) {
+        for (let i = chineseQuotes.length - 1; i >= 0; i--) {
+          const cand = chineseQuotes[i];
+          if (cand && !isForbidden(cand)) {
+            output = cand;
+            break;
+          }
         }
       }
     }
@@ -924,11 +1063,21 @@ export function parseThoughtAndOutput(
       while ((m = aQuoteRegex.exec(thought)) !== null) {
         if (m[1]) asciiQuotes.push(m[1].trim());
       }
+      // 优先从后往前提取 8~45 字的完整台词句（避开纯名词推敲片段如 "这种品牌"、"这玩意"）
       for (let i = asciiQuotes.length - 1; i >= 0; i--) {
         const cand = asciiQuotes[i];
-        if (cand && !isForbidden(cand)) {
+        if (cand && cand.length >= 8 && cand.length <= 45 && !isForbidden(cand)) {
           output = cand;
           break;
+        }
+      }
+      if (!output) {
+        for (let i = asciiQuotes.length - 1; i >= 0; i--) {
+          const cand = asciiQuotes[i];
+          if (cand && !isForbidden(cand)) {
+            output = cand;
+            break;
+          }
         }
       }
     }
