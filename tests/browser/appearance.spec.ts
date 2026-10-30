@@ -1,0 +1,50 @@
+import { expect,test } from '@playwright/test';
+import { readFile } from 'node:fs/promises';
+
+test('rough shapes gain photorealistic component previews, apply atomically, undo and restore',async({page})=>{
+  const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
+  await page.goto('/');await page.getByRole('button',{name:'体验「方形 + 三角形」',exact:true}).click();
+  await expect(page.locator('.coordinate-info')).toContainText('5 笔画');
+  await expect.poll(()=>page.evaluate(()=>JSON.parse(localStorage.getItem('ink-siege-draft')||'{}').document?.strokes.length)).toBe(5);
+  const original=await page.evaluate(()=>JSON.parse(localStorage.getItem('ink-siege-draft')!).document.strokes);
+  await page.getByRole('button',{name:'生成写实预览',exact:true}).click();
+  const preview=page.getByLabel('写实造型预览');
+  await expect(preview.locator('image')).toHaveCount(4);
+  await expect(preview.locator('image[href*="missile-v1.png"]')).toHaveCount(1);
+  expect(await page.evaluate(()=>JSON.parse(localStorage.getItem('ink-siege-draft')!).document.parts)).toHaveLength(0);
+  await preview.scrollIntoViewIfNeeded();await page.screenshot({path:'test-results/realistic-preview.png',fullPage:true});
+  await page.getByLabel('对比原始草图',{exact:true}).check();await expect(preview).toHaveCount(0);
+  await page.getByLabel('对比原始草图',{exact:true}).uncheck();
+  await page.getByRole('button',{name:'应用造型',exact:true}).click();
+  await expect.poll(()=>page.evaluate(()=>JSON.parse(localStorage.getItem('ink-siege-draft')!).document.parts.filter((p:{appearance?:unknown})=>p.appearance).length)).toBe(4);
+  await page.getByRole('button',{name:'撤销',exact:true}).click();
+  await expect(page.getByLabel('写实造型预览')).toHaveCount(0);
+  await page.getByRole('button',{name:'重做',exact:true}).click();
+  await expect(page.getByLabel('写实造型预览').locator('image')).toHaveCount(4);
+  await page.reload();await expect(page.getByLabel('写实造型预览').locator('image')).toHaveCount(4);
+  expect(await page.evaluate(()=>JSON.parse(localStorage.getItem('ink-siege-draft')!).document.strokes)).toEqual(original);
+  await page.getByRole('button',{name:/几何试运行/}).click();
+  await expect.poll(async()=>Number((await page.getByLabel('主体水平位移').innerText()).replace(/[^\d.-]/g,''))).toBeGreaterThan(100);
+  await page.getByRole('button',{name:'暂停',exact:true}).click();
+  await page.getByLabel('显示原始草图',{exact:true}).check();await page.getByLabel('显示原始草图',{exact:true}).uncheck();
+  const jsonDownload=page.waitForEvent('download');await page.getByRole('button',{name:'导出机关',exact:true}).click();
+  const exported=JSON.parse(await readFile((await (await jsonDownload).path())!,'utf8'));
+  expect(exported.skins).toHaveLength(4);expect(exported.document.strokes).toEqual(original);
+  await page.getByRole('button',{name:/^释放 游戏导弹/}).click();
+  await expect(page.getByRole('button',{name:/^已释放 游戏导弹/})).toBeDisabled();
+  await page.getByLabel('Matter.js 物理攻城试验场').scrollIntoViewIfNeeded();
+  await page.screenshot({path:'test-results/realistic-physics.png',fullPage:true});
+  expect(errors).toEqual([]);
+});
+
+test('appearance preview can be abandoned and remains usable on a phone',async({page})=>{
+  await page.setViewportSize({width:390,height:844});await page.goto('/');
+  await page.getByRole('button',{name:'体验「方形 + 三角形」',exact:true}).click();
+  await page.getByRole('button',{name:'生成写实预览',exact:true}).click();
+  await expect(page.getByLabel('写实造型预览').locator('image')).toHaveCount(4);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  await page.screenshot({path:'test-results/realistic-phone.png',fullPage:true});
+  await page.getByRole('button',{name:'放弃预览',exact:true}).click();
+  await expect(page.getByLabel('写实造型预览')).toHaveCount(0);
+  await expect(page.getByRole('button',{name:/几何试运行/})).toBeEnabled();
+});

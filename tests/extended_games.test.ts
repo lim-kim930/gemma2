@@ -1,0 +1,386 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { offlineSynthesizeCard, parseCraftOutput } from '../src/games/craft-spire/recipes';
+import { initBattle, playCard, endPlayerTurn } from '../src/games/craft-spire/engine';
+import { CATALOG_ITEMS } from '../src/games/cyber-pawn/catalog';
+import { initPawnShop, submitOffer, confrontWithFlaw } from '../src/games/cyber-pawn/engine';
+import { RESIDENT_RECORDS, VISITORS_LIST, initInspector, handleInspectorQuestion, resolveInspectorDecision, createRandomVisitor } from '../src/games/social-deduction/registry';
+import { initUndercoverGame, resolveVoting, formatGameHistoryPrompt, parseThoughtAndOutput, extractStreamedThoughtAndSpeech } from '../src/games/social-deduction/undercover';
+import { extractThinkingAndSpeech } from '../src/core/llm/modelBridge';
+
+test('Game 1 Craft & Spire: recipe synthesis produces prebaked and procedural cards', () => {
+  // Prebaked legendary recipe
+  const card1 = offlineSynthesizeCard('生锈的铁剑', '老板画的饼');
+  assert.equal(card1.name, '永远差0.01%的烈焰斩');
+  assert.equal(card1.effectType, 'leave_1_hp');
+  assert.equal(card1.cost, 2);
+  assert.ok((card1.damage ?? 0) >= 20);
+
+  // Reverse order works identically
+  const card1Rev = offlineSynthesizeCard('老板画的饼', '生锈的铁剑');
+  assert.equal(card1Rev.name, '永远差0.01%的烈焰斩');
+
+  // PDD slash recipe
+  const card2 = offlineSynthesizeCard('火球术', '拼多多砍一刀');
+  assert.equal(card2.name, '拼夕夕灭世火劫');
+  assert.equal(card2.effectType, 'bargain_slash');
+
+  // Procedural arbitrary input
+  const customCard = offlineSynthesizeCard('量子力学', '老八秘制小汉堡');
+  assert.ok(customCard.name.length > 0);
+  assert.ok(customCard.cost >= 0 && customCard.cost <= 4);
+  assert.ok(customCard.flavorText.includes('量子力学') || customCard.flavorText.includes('老八'));
+
+  // JSON parser tolerates markdown fences
+  const jsonWithFences = '```json\n{\n  "cardName": "测试自创神剑",\n  "emoji": "🗡️✨",\n  "cost": 1,\n  "type": "attack",\n  "damage": 15,\n  "effectType": "burn",\n  "flavorText": "测试描述"\n}\n```';
+  const parsed = parseCraftOutput(jsonWithFences, '元素A', '元素B');
+  assert.equal(parsed.name, '测试自创神剑');
+  assert.equal(parsed.damage, 15);
+  assert.equal(parsed.effectType, 'burn');
+});
+
+test('Game 1 Craft & Spire: turn-based roguelike battle mechanics', () => {
+  const card1 = offlineSynthesizeCard('生锈的铁剑', '老板画的饼');
+  const card2 = offlineSynthesizeCard('火球术', '拼多多砍一刀');
+  const battle = initBattle([card1, card2], 0, 80);
+
+  assert.equal(battle.energy, 3);
+  assert.equal(battle.playerHp, 80);
+  assert.ok(battle.boss.hp > 0);
+  assert.equal(battle.status, 'player_turn');
+
+  // Play card
+  const initialBossHp = battle.boss.hp;
+  const targetCard = battle.hand[0];
+  const { nextState, error } = playCard(battle, targetCard.id);
+  assert.equal(error, undefined);
+  assert.ok(nextState.boss.hp <= initialBossHp);
+  assert.equal(nextState.energy, 3 - targetCard.cost);
+
+  // End turn executes boss action
+  const turnAfter = endPlayerTurn(nextState);
+  assert.equal(turnAfter.turn, 2);
+  assert.equal(turnAfter.energy, 3);
+  assert.ok(turnAfter.playerHp <= 80);
+});
+
+test('Game 1 Craft & Spire: leave_1_hp card guarantees leaving boss at least 1 HP', () => {
+  const leaveCard = offlineSynthesizeCard('生锈的铁剑', '老板画的饼');
+  const battle = initBattle([leaveCard], 0, 80);
+  // Force boss HP to 5
+  battle.boss.hp = 5;
+  battle.boss.shield = 0;
+  battle.hand = [{ ...leaveCard, id: 'test_leave_card', cost: 1 }];
+
+  const { nextState } = playCard(battle, 'test_leave_card');
+  assert.equal(nextState.boss.hp, 1, 'Boss must be left with exactly 1 HP');
+  assert.equal(nextState.status, 'player_turn', 'Boss should not be dead yet');
+});
+
+test('Game 2 Cyber Pawn: catalog flaw confrontation and bottom-line collapse', () => {
+  const shop = initPawnShop();
+  assert.equal(shop.status, 'negotiating');
+  assert.equal(shop.cash, 5000);
+  assert.ok(shop.currentCustomer);
+
+  const customer = shop.currentCustomer!;
+  assert.equal(customer.id, 'cust_qin');
+  const initialBottom = customer.secretBottomLine;
+  assert.equal(customer.caughtLying, false);
+
+  // Confront with USB flaw on the Qin dynasty thermos
+  const afterConfront = confrontWithFlaw(shop, 'flaw_usb');
+  const updatedCust = afterConfront.currentCustomer!;
+
+  assert.equal(updatedCust.caughtLying, true);
+  assert.equal(updatedCust.emotion, 'nervous');
+  assert.equal(updatedCust.guilt, 95);
+  assert.ok(updatedCust.secretBottomLine < initialBottom * 0.3, 'Bottom line must collapse dramatically upon proof');
+
+  // Offer above collapsed bottom line succeeds
+  const bargain = submitOffer(afterConfront, updatedCust.secretBottomLine + 100);
+  assert.equal(bargain.dealAccepted, true);
+  assert.equal(bargain.nextState.status, 'deal_done');
+  assert.equal(bargain.nextState.inventory.length, 1);
+});
+
+test('Game 2 Cyber Pawn: lowballing without evidence triggers anger and door-slam', () => {
+  const shop = initPawnShop();
+  // Lowball offer of 50 credits on a 10,000 credit item without any flaws exposed
+  const step1 = submitOffer(shop, 50);
+  assert.equal(step1.dealAccepted, false);
+  assert.equal(step1.customerWalked, false);
+  assert.equal(step1.nextState.currentCustomer!.patience, 70); // 100 - 30
+
+  // Lowball again
+  const step2 = submitOffer(step1.nextState, 50);
+  assert.equal(step2.nextState.currentCustomer!.patience, 40);
+
+  // Lowball again
+  const step3 = submitOffer(step2.nextState, 50);
+  assert.equal(step3.nextState.currentCustomer!.patience, 10);
+
+  // Final lowball exhausts patience -> customer slams door!
+  const step4 = submitOffer(step3.nextState, 50);
+  assert.equal(step4.dealAccepted, false);
+  assert.equal(step4.customerWalked, true);
+  assert.equal(step4.nextState.status, 'customer_left');
+});
+
+test('Game 3 Social Deduction: Doppelgänger Inspector logic trap and quarantine', () => {
+  const inspector = initInspector(VISITORS_LIST[0]);
+  assert.equal(inspector.questionsLeft, 5);
+  assert.equal(inspector.status, 'inspecting');
+  assert.equal(inspector.patience, 100);
+
+  // Visitor 1 is a doppelganger pretending to be Room 101 resident Xiao Chen
+  assert.equal(inspector.currentVisitor.isDoppelganger, true);
+
+  // 机制一实战：问及伪人已掌握的情报（猫毛过敏），伪人像真人一样反驳（打破一问必破！）
+  const afterKnownQ = handleInspectorQuestion(inspector, '听说你家猫昨天抓了只大老鼠？', true);
+  assert.equal(afterKnownQ.questionsLeft, 4);
+  const knownReply = afterKnownQ.dialogue.at(-1)!.text;
+  assert.ok(knownReply.includes('猫毛') || knownReply.includes('哮喘') || knownReply.includes('记错'));
+
+  // 命中情报盲区（对门102住王大爷）：伪人顺竿胡编！
+  const afterBlindspotQ = handleInspectorQuestion(afterKnownQ, '对门102的王大爷今天找你下棋了吗？', true);
+  assert.equal(afterBlindspotQ.questionsLeft, 3);
+  const blindspotReply = afterBlindspotQ.dialogue.at(-1)!.text;
+  // 伪人露馅：顺着假话编造跟王大爷下棋
+  assert.ok(blindspotReply.includes('王大爷') && (blindspotReply.includes('两盘') || blindspotReply.includes('对啊') || blindspotReply.includes('棋')));
+
+  // Security guard makes right choice: emergency quarantine!
+  const resolved = resolveInspectorDecision(afterBlindspotQ, 'quarantine');
+  assert.equal(resolved.outcome, 'quarantined_monster');
+  assert.equal(resolved.score.saved, 1);
+});
+
+test('Game 3 Social Deduction: Persona reaction test and Human Exhaustion False Positive', () => {
+  const inspector = initInspector(VISITORS_LIST[0]);
+  // 访客 3：冒充李老师的高级伪人（拥有100%记忆，但核心是讨好保安，遇粗口不敢发火）
+  const vis3 = VISITORS_LIST[2];
+  assert.equal(vis3.isDoppelganger, true);
+  const state3 = { ...inspector, currentVisitor: vis3 };
+
+  // 机制三：粗口挑衅测试高级伪人
+  const afterProfanity = handleInspectorQuestion(state3, '他妈的大半夜吵吵什么？登记了没就叫开门！', true);
+  const profanityReply = afterProfanity.dialogue.at(-1)!.text;
+  // 高级伪人不敢发飙，反而低声下气讨好保安求开门
+  assert.ok(profanityReply.includes('消消气') || profanityReply.includes('客气') || profanityReply.includes('放轻声音'));
+
+  // 访客 2：真实程序员小陈（连续通宵48小时极度困倦，产生假阳性干扰）
+  const vis2 = VISITORS_LIST[1];
+  assert.equal(vis2.isDoppelganger, false);
+  assert.equal(vis2.stateCondition, 'exhausted');
+  const state2 = { ...inspector, currentVisitor: vis2 };
+
+  // 机制二：困倦小陈面对借螺丝刀陷阱，随口敷衍顺着接
+  const afterCasual = handleInspectorQuestion(state2, '你昨天借我的螺丝刀什么时候还？', true);
+  const casualReply = afterCasual.dialogue.at(-1)!.text;
+  assert.ok(casualReply.includes('明天') || casualReply.includes('睡着') || casualReply.includes('行行行'));
+
+  // 机制四：真人连续被无理盘问，耐心耗尽后暴怒拒答
+  const angryState = { ...state2, patience: 10 };
+  const afterRage = handleInspectorQuestion(angryState, '辞职以后你借我的五百块钱到底什么时候还？', true);
+  assert.equal(afterRage.patience, 0);
+  const rageReply = afterRage.dialogue.at(-1)!.text;
+  assert.ok(rageReply.includes('拒绝回答') || rageReply.includes('神经病') || rageReply.includes('报警') || rageReply.includes('投诉'));
+});
+
+test('Game 3 Social Deduction: Dynamic Procedural Generation of Human States & Doppelgänger Blindspots', () => {
+  // 1. 动态生成带有醉酒/暴躁等随机负面状态的真实住户
+  const drunkHuman = createRandomVisitor(RESIDENT_RECORDS, { forceDoppel: false, forceCondition: 'drunk' });
+  assert.equal(drunkHuman.isDoppelganger, false);
+  assert.equal(drunkHuman.stateCondition, 'drunk');
+  assert.ok(drunkHuman.stateBadge?.includes('醉酒'));
+
+  const irritableHuman = createRandomVisitor(RESIDENT_RECORDS, { forceDoppel: false, forceCondition: 'irritable' });
+  assert.equal(irritableHuman.stateCondition, 'irritable');
+  assert.ok(irritableHuman.stateBadge?.includes('焦躁') || irritableHuman.stateBadge?.includes('暴躁'));
+
+  // 2. 动态生成带有不同情报盲区（job / secret / neighbor）的伪人
+  const secretBlindDoppel = createRandomVisitor(RESIDENT_RECORDS, { forceDoppel: true, forceBlindspot: 'secret' });
+  assert.equal(secretBlindDoppel.isDoppelganger, true);
+  assert.equal(secretBlindDoppel.blindspot, 'secret');
+  assert.ok(secretBlindDoppel.knownDimensions?.includes('job'));
+  assert.ok(secretBlindDoppel.knownDimensions?.includes('neighbor'));
+
+  const jobBlindDoppel = createRandomVisitor(RESIDENT_RECORDS, { forceDoppel: true, forceBlindspot: 'job' });
+  assert.equal(jobBlindDoppel.isDoppelganger, true);
+  assert.equal(jobBlindDoppel.blindspot, 'job');
+  assert.ok(jobBlindDoppel.knownDimensions?.includes('neighbor'));
+  assert.ok(jobBlindDoppel.knownDimensions?.includes('secret'));
+});
+
+test('Game 3 Social Deduction: Undercover game role distribution and voting elimination', () => {
+  const game = initUndercoverGame(['螺蛳粉', '臭豆腐']);
+  assert.equal(game.players.length, 5);
+  assert.equal(game.players.filter(p => p.role === 'undercover').length, 1);
+  assert.equal(game.players.filter(p => p.role === 'civilian').length, 4);
+
+  const undercoverPlayer = game.players.find(p => p.role === 'undercover')!;
+
+  // Simulate everyone voting out the undercover player
+  const votes: Record<number, number> = {
+    1: undercoverPlayer.seatNumber,
+    2: undercoverPlayer.seatNumber,
+    3: undercoverPlayer.seatNumber,
+    4: undercoverPlayer.seatNumber,
+    5: undercoverPlayer.seatNumber,
+  };
+
+  const { nextState, eliminatedPlayer, gameOver, winner } = resolveVoting(game, votes);
+  assert.equal(eliminatedPlayer.seatNumber, undercoverPlayer.seatNumber);
+  assert.equal(gameOver, true);
+  assert.equal(winner, 'civilians');
+});
+
+test('Game 3 Social Deduction: formatGameHistoryPrompt formats multi-round transcripts', () => {
+  const game = initUndercoverGame(['螺蛳粉', '臭豆腐']);
+  assert.equal(game.phase, 'ready', 'Undercover game should start in ready lobby state');
+  game.speeches.push({
+    round: 1,
+    seatNumber: 1,
+    speakerName: '小林',
+    text: '闻起来有挥发性发酵酸笋气味。',
+  });
+  const prompt = formatGameHistoryPrompt(game);
+  assert.ok(prompt.includes('第 1 轮已发言记录') || prompt.includes('小林'));
+  assert.ok(prompt.includes('挥发性发酵酸笋气味'));
+});
+
+test('Game 3 Social Deduction: eliminated player does not vote in subsequent rounds (spectator mode)', () => {
+  const game = initUndercoverGame(['螺蛳粉', '臭豆腐']);
+  // Set seat 1 as the only undercover, all other seats as civilians
+  game.players.forEach(p => {
+    p.role = p.seatNumber === 1 ? 'undercover' : 'civilian';
+  });
+
+  // Round 1: Everyone votes out seat 3 (real player)
+  const round1Votes = [
+    { voterSeat: 1, voterName: '小林', targetSeat: 3, targetName: '阿华', reason: '可疑' },
+    { voterSeat: 2, voterName: '阿杰', targetSeat: 3, targetName: '阿华', reason: '可疑' },
+    { voterSeat: 4, voterName: '老王', targetSeat: 3, targetName: '阿华', reason: '可疑' },
+    { voterSeat: 5, voterName: '萌萌', targetSeat: 3, targetName: '阿华', reason: '可疑' },
+  ];
+  const { nextState: stateR2, eliminatedPlayer: elim1, gameOver: over1 } = resolveVoting(game, round1Votes);
+  assert.equal(elim1.seatNumber, 3);
+  assert.equal(elim1.isEliminated, true);
+  assert.equal(over1, false, 'Game continues after 1 civilian is eliminated');
+
+  // Round 2 spectator voting: Player 3 does NOT vote! Only alive seats (1, 2, 4, 5) vote!
+  const round2Votes = [
+    { voterSeat: 2, voterName: '阿杰', targetSeat: 1, targetName: '小林', reason: '锁定小林' },
+    { voterSeat: 4, voterName: '老王', targetSeat: 1, targetName: '小林', reason: '锁定小林' },
+    { voterSeat: 5, voterName: '萌萌', targetSeat: 1, targetName: '小林', reason: '锁定小林' },
+    { voterSeat: 1, voterName: '小林', targetSeat: 2, targetName: '阿杰', reason: '反抗' },
+  ];
+  const { nextState: stateR3, eliminatedPlayer: elim2, gameOver: over2, winner } = resolveVoting(stateR2, round2Votes);
+  assert.equal(elim2.seatNumber, 1);
+  assert.equal(elim2.role, 'undercover');
+  assert.equal(over2, true);
+  assert.equal(winner, 'civilians');
+  assert.equal(stateR3.voteHistory?.length, 2);
+});
+
+test('Game 3 Social Deduction: parseThoughtAndOutput extracts thought chain and clean speech/vote', () => {
+  // 1. Standard <thought> tag
+  const raw1 = '<thought>我是1号学霸，我的词是咖啡。3号描述太甜了，很可能是奶茶。</thought> 它的主要活性成分是中枢神经兴奋剂。';
+  const res1 = parseThoughtAndOutput(raw1);
+  assert.equal(res1.thought, '我是1号学霸，我的词是咖啡。3号描述太甜了，很可能是奶茶。');
+  assert.equal(res1.output, '它的主要活性成分是中枢神经兴奋剂。');
+
+  // 2. Unclosed <thought>
+  const raw2 = '<thought>正在思考中...';
+  const res2 = parseThoughtAndOutput(raw2);
+  assert.equal(res2.thought, '正在思考中...');
+
+  // 3. No thought
+  const raw3 = '这是平平无奇的发言。';
+  const res3 = parseThoughtAndOutput(raw3);
+  assert.equal(res3.thought, undefined);
+  assert.equal(res3.output, '这是平平无奇的发言。');
+
+  // 4. Model outputted speech INSIDE <thought> and nothing outside </thought>
+  const raw4 = '<thought>分析完毕，我对全场说：“它的形态类似红宝石般坚硬。”</thought>';
+  const res4 = parseThoughtAndOutput(raw4);
+  assert.ok(res4.thought);
+  assert.equal(res4.output, '它的形态类似红宝石般坚硬。');
+
+  // 5. Model unclosed thought ending with concluding sentence
+  const raw5 = '<thought>我是老王。分析局势，大家都在谈吃喝，所以我说：在办公室经常能见到它';
+  const res5 = parseThoughtAndOutput(raw5);
+  assert.ok(res5.thought);
+  assert.equal(res5.output, '在办公室经常能见到它');
+
+  // 6. Gemma 4 native channel tokens
+  const raw6 = '<|channel>thought\n我是学霸，我的词是咖啡，3号很可疑。<channel|>它的主要活性成分是中枢神经兴奋剂。';
+  const res6 = parseThoughtAndOutput(raw6);
+  assert.equal(res6.thought, '我是学霸，我的词是咖啡，3号很可疑。');
+  assert.equal(res6.output, '它的主要活性成分是中枢神经兴奋剂。');
+
+  // 7. Gemma 4 native channel unclosed with speech inside
+  const raw7 = '<|channel>thought\n我必须伪装，我对全场说：“这东西在办公区随处可见”';
+  const res7 = parseThoughtAndOutput(raw7);
+  assert.ok(res7.thought);
+  assert.equal(res7.output, '这东西在办公区随处可见');
+
+  // 8. Chinese label format with prefix stripping
+  const raw8 = '思考：红富士是苹果，不能暴露。\n公开发言：它是一种生长在树上的多汁果实。';
+  const res8 = parseThoughtAndOutput(raw8);
+  assert.equal(res8.thought, '红富士是苹果，不能暴露。');
+  assert.equal(res8.output, '它是一种生长在树上的多汁果实。');
+
+  // 9. Model output with dangling </thought> tag at the end (as observed with players 2, 4, 5)
+  const raw9 = '<thought>我的词是能量饮料，我要热血发言</thought>我的灵魂与命运的羁绊，在征途的极限时刻，那份浓缩的能量，才是真正的战斗力！</thought>';
+  const res9 = parseThoughtAndOutput(raw9);
+  assert.equal(res9.thought, '我的词是能量饮料，我要热血发言');
+  assert.equal(res9.output, '我的灵魂与命运的羁绊，在征途的极限时刻，那份浓缩的能量，才是真正的战斗力！');
+  assert.equal(res9.output.includes('</thought>'), false, 'Dangling </thought> must be stripped completely');
+
+  // 10. Model outputs markdown bold and wrapping quotes
+  const raw10 = '<thought>考虑普通表述</thought> “超市里卖的**几块钱一瓶**，平时很**常见**。”';
+  const res10 = parseThoughtAndOutput(raw10);
+  assert.equal(res10.output, '超市里卖的几块钱一瓶，平时很常见。');
+
+  // 11. extractStreamedThoughtAndSpeech streaming separation
+  // Stream state 1: AI is currently inside <thought> -> speech must be empty string!
+  const stream1 = extractStreamedThoughtAndSpeech('<thought>我正在思考中，不能让任何人察觉我是学霸');
+  assert.equal(stream1.thinking, '我正在思考中，不能让任何人察觉我是学霸');
+  assert.equal(stream1.speech, '', 'Speech must not show internal thinking while streaming thought');
+
+  // Stream state 2: AI closed </thought> and starts speaking -> speech streams out
+  const stream2 = extractStreamedThoughtAndSpeech('<thought>推演完毕</thought>从生物化学角度审视，其脱水萃取后的能量密度极具研究价值。');
+  assert.equal(stream2.thinking, '推演完毕');
+  assert.equal(stream2.speech, '从生物化学角度审视，其脱水萃取后的能量密度极具研究价值。');
+
+  // Stream state 3: Speech ends with dangling </thought>
+  const stream3 = extractStreamedThoughtAndSpeech('<thought>推演完毕</thought>那份浓缩的能量，才是真正的战斗力！</thought>');
+  assert.equal(stream3.speech, '那份浓缩的能量，才是真正的战斗力！');
+});
+
+test('Model Inspector: extractThinkingAndSpeech correctly isolates thought channel from speech', () => {
+  // 1. Empty input
+  assert.deepEqual(extractThinkingAndSpeech(''), { speech: '' });
+
+  // 2. Pure speech without thought
+  const res1 = extractThinkingAndSpeech('这是一句普通的公开回答。');
+  assert.equal(res1.thinking, undefined);
+  assert.equal(res1.speech, '这是一句普通的公开回答。');
+
+  // 3. Completed <thought> tag
+  const res2 = extractThinkingAndSpeech('<thought>我正在权衡利弊</thought>经过深思熟虑，我同意交易。');
+  assert.equal(res2.thinking, '我正在权衡利弊');
+  assert.equal(res2.speech, '经过深思熟虑，我同意交易。');
+
+  // 4. Streaming unclosed <thought> tag
+  const res3 = extractThinkingAndSpeech('<thought>正在推演中尚未闭合...');
+  assert.equal(res3.thinking, '正在推演中尚未闭合...');
+  assert.equal(res3.speech, '');
+
+  // 5. Native Gemma channel token
+  const res4 = extractThinkingAndSpeech('<|channel>thought\n内部心机算计<channel|>表面的友善发言');
+  assert.equal(res4.thinking, '内部心机算计');
+  assert.equal(res4.speech, '表面的友善发言');
+});
+

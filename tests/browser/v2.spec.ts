@@ -1,0 +1,81 @@
+import { expect, test } from '@playwright/test';
+import { readFile } from 'node:fs/promises';
+import Matter from 'matter-js';
+import { compileSketch } from '../../src/core/scene/compile';
+import { separationExample } from '../../src/core/document/examples';
+import type { SceneSpec } from '../../src/core/scene/types';
+
+test('circle selection, semantic grouping, undo and draft restoration preserve original paths',async({page})=>{
+  const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
+  await page.goto('/');await page.getByRole('button',{name:'体验载荷分离',exact:true}).click();
+  await expect(page.getByRole('region',{name:'手绘部件'})).toContainText('已选 0 笔');
+  const canvas=page.getByLabel('手绘机关画布'),box=(await canvas.boundingBox())!;
+  const point=(x:number,y:number)=>({x:box.x+x/1400*box.width,y:box.y+y/640*box.height});
+  await page.mouse.move(point(260,320).x,point(260,320).y);await page.mouse.down();
+  await page.mouse.move(point(380,370).x,point(380,370).y,{steps:8});await page.mouse.up();
+  await expect(page.getByRole('region',{name:'手绘部件'})).toContainText('已选 2 笔');
+  await page.getByLabel('部件名称',{exact:true}).fill('载荷与涂装');
+  await page.getByLabel('部件用途',{exact:true}).selectOption('payload');
+  await page.getByRole('button',{name:'保存部件分组',exact:true}).click();
+  await expect(page.getByRole('button',{name:'选择部件 载荷与涂装',exact:true})).toBeVisible();
+  await page.getByRole('button',{name:'撤销',exact:true}).click();
+  await expect(page.getByRole('button',{name:'选择部件 载荷涂装',exact:true})).toBeVisible();
+  await page.getByRole('button',{name:'重做',exact:true}).click();
+  await expect.poll(()=>page.evaluate(()=>JSON.parse(localStorage.getItem('ink-siege-draft')||'{}').document?.parts.some((p:{name:string})=>p.name==='载荷与涂装'))).toBe(true);
+  const stored=await page.evaluate(()=>JSON.parse(localStorage.getItem('ink-siege-draft')!).document.strokes);
+  await page.reload();
+  await expect(page.getByRole('button',{name:'选择部件 载荷与涂装',exact:true})).toBeVisible();
+  expect(await page.evaluate(()=>JSON.parse(localStorage.getItem('ink-siege-draft')!).document.strokes)).toEqual(stored);
+  await page.screenshot({path:'test-results/v2-grouping.png',fullPage:true});
+  expect(errors).toEqual([]);
+});
+
+test('V2 release, reset, JSON round trip and downloaded runtime work',async({page})=>{
+  const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
+  const scene=compileSketch(separationExample(1));
+  await page.goto('/');
+  await page.locator('input[accept=".json,application/json"]').setInputFiles({name:'v2.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(scene))});
+  const release=page.getByRole('button',{name:'释放 手绘载荷',exact:true});
+  await expect(release).toBeVisible();
+  await page.getByRole('button',{name:'暂停',exact:true}).click();
+  await page.getByLabel('显示碰撞结构',{exact:true}).check();
+  await page.screenshot({path:'test-results/v2-colliders.png',fullPage:true});
+  await page.getByLabel('显示碰撞结构',{exact:true}).uncheck();
+  await release.click();await expect(page.getByRole('button',{name:'已释放 手绘载荷',exact:true})).toBeDisabled();
+  await page.getByRole('button',{name:'重置试验',exact:true}).click();await expect(release).toBeEnabled();
+  await page.getByRole('button',{name:'暂停',exact:true}).click();
+  const jsonDownload=page.waitForEvent('download');await page.getByRole('button',{name:'导出机关',exact:true}).click();
+  const jsonFile=(await (await jsonDownload).path())!;
+  const json=JSON.parse(await readFile(jsonFile,'utf8'));
+  expect(json).toEqual(scene);
+  await page.getByRole('button',{name:'机关代码',exact:false}).click();
+  const codeDownload=page.waitForEvent('download');await page.getByRole('button',{name:'下载',exact:true}).click();
+  const code=await readFile((await (await codeDownload).path())!,'utf8');
+  // Validate the actual browser-transformed export, including production minification.
+  const module=await import('data:text/javascript;base64,'+Buffer.from(code).toString('base64'));
+  const engine=Matter.Engine.create(),runtime=module.buildMachine(Matter,engine.world);
+  expect(Object.keys(runtime.bodies)).toHaveLength(2);expect(runtime.detach('mount_payload')).toBe(true);
+  runtime.update(300);expect(runtime.joints).toHaveLength(0);runtime.dispose();
+  expect(Matter.Composite.allBodies(engine.world)).toHaveLength(0);
+  await page.getByRole('button',{name:'物理试验',exact:true}).click();
+  await page.getByRole('button',{name:'继续修改',exact:true}).click();
+  await expect(page.locator('.coordinate-info')).toContainText(`${scene.document.strokes.length} 笔画`);
+  await page.getByRole('button',{name:'几何试运行',exact:false}).click();
+  await expect(release).toBeEnabled();
+  await page.screenshot({path:'test-results/v2-separation.png',fullPage:true});
+  expect(errors).toEqual([]);
+});
+
+test('invalid V2 imports leave the current runnable scene intact and grouped parts fit a phone',async({page})=>{
+  await page.setViewportSize({width:390,height:844});await page.goto('/');
+  await page.getByRole('button',{name:'体验载荷分离',exact:true}).click();
+  await page.getByRole('button',{name:'选择部件 手绘载荷',exact:true}).click();
+  await expect(page.getByLabel('部件用途',{exact:true})).toHaveValue('payload');
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  await page.screenshot({path:'test-results/v2-phone.png',fullPage:true});
+  await page.getByRole('button',{name:'几何试运行',exact:false}).click();
+  const invalid:SceneSpec={...compileSketch(separationExample()),schemaVersion:3 as 2};
+  await page.locator('input[accept=".json,application/json"]').setInputFiles({name:'future.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(invalid))});
+  await expect(page.getByRole('status')).toContainText('不支持的场景版本');
+  await expect(page.getByRole('button',{name:'释放 手绘载荷',exact:true})).toBeEnabled();
+});
