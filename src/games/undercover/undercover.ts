@@ -786,9 +786,9 @@ export function formatGameHistoryPrompt(state: UndercoverState): string {
     }
     const voteRecord = state.voteHistory?.find(v => v.round === r);
     if (voteRecord) {
-      lines.push(`【第 ${r} 轮投票指控与出局】：`);
+      lines.push(`【第 ${r} 轮公投结果与出局】：`);
       for (const v of voteRecord.votes) {
-        lines.push(`  - ${v.voterName} 投给了 ${v.targetName}（理由：“${v.reason}”）`);
+        lines.push(`  - ${v.voterName} 投给了 ${v.targetName}`);
       }
       lines.push(`  ➔ 结果：【${voteRecord.eliminatedName}】得票最高被淘汰，揭晓身份为：【${voteRecord.eliminatedRole === 'undercover' ? '卧底' : '平民'}】！`);
     }

@@ -883,7 +883,6 @@ ${personalFocus}${voteThinkingInstruction}
                             <span className="history-voter-chip">
                               {v.voterName} ➔ 投给 {v.targetName}
                             </span>
-                            <span className="history-voter-reason">“{v.reason}”</span>
                           </div>
                           {v.thinking && (
                             <button
@@ -1236,10 +1235,10 @@ ${personalFocus}${voteThinkingInstruction}
             </p>
 
             <div className="votes-breakdown-list">
-              <h4>各玩家指控与投票理由：</h4>
+              <h4>各玩家公投指向：</h4>
               {gameState.roundVotes.map((v, i) => (
                 <div key={i} className="vote-item-detail">
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                     <span className="voter-badge">
                       {v.voterName} ➔ 投给 {v.targetName}
                     </span>
@@ -1252,11 +1251,10 @@ ${personalFocus}${voteThinkingInstruction}
                           content: v.thinking!,
                         })}
                       >
-                        <Brain size={10} /> 偷看指控心迹
+                        <Brain size={10} /> 偷看推演心迹
                       </button>
                     )}
                   </div>
-                  <p className="voter-reason">“{v.reason}”</p>
                 </div>
               ))}
             </div>
