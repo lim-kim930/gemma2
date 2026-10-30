@@ -59,6 +59,7 @@ export interface InspectorDialogue {
   isTrap?: boolean;
   isPersonaTest?: boolean;
   emotion?: 'neutral' | 'angry' | 'tired' | 'nervous' | 'polite';
+  thinking?: string;
 }
 
 export interface InspectorState {

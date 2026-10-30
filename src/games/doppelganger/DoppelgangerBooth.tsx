@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { BookOpen, ArrowRight, ShieldAlert, HeartPulse, Sparkles, LoaderCircle, Settings, Zap } from 'lucide-react';
+import { BookOpen, ArrowRight, ShieldAlert, HeartPulse, Sparkles, LoaderCircle, Settings, Zap, Brain, X } from 'lucide-react';
 import type { InspectorState } from './types';
 import { formatKnownDimensions } from './types';
 import {
@@ -9,7 +9,7 @@ import {
   SUGGESTED_TRAPS,
   type TrapOption,
 } from './registry';
-import { useSharedGemma } from '../../core/llm/modelBridge';
+import { useSharedGemma, extractThinkingAndSpeech } from '../../core/llm/modelBridge';
 import { loadLastSelectedModel } from '../../core/llm/modelStorage';
 import '../social-deduction/social-deduction.css';
 
@@ -23,6 +23,13 @@ export function DoppelgangerBooth({ hasModel = false, onOpenModel }: Doppelgange
   const [state, setState] = useState<InspectorState>(initInspector);
   const [customQuestion, setCustomQuestion] = useState('');
   const [isAsking, setIsAsking] = useState(false);
+  const [enableAiThinking, setEnableAiThinking] = useState(true);
+  const [streamedThinking, setStreamedThinking] = useState('');
+  const [activeThinkingModal, setActiveThinkingModal] = useState<{
+    title: string;
+    subtitle: string;
+    content: string;
+  } | null>(null);
 
   useEffect(() => {
     setInternalHasModel(hasModel);
@@ -176,8 +183,14 @@ export function DoppelgangerBooth({ hasModel = false, onOpenModel }: Doppelgange
     }
     const knownDetailsText = knownDetailsList.length > 0 ? knownDetailsList.join('\n   - ') : '尚未掌握具体细节（全盲）';
 
+    setStreamedThinking('');
     setIsAsking(true);
     try {
+      const thinkingInstruction = enableAiThinking
+        ? `\n\n【心理思考链 (Thinking Chain)】：
+你可以在回答前进行深度内心推演（例如分析保安是否在用逻辑陷阱套你的话、比对你手头掌握的情报细节与盲区、权衡你是该编造掩饰还是愤怒反驳）。请在 <thought>...</thought> 标签内进行内心推演，闭合标签后再输出你的最终应答。`
+        : '';
+
       const systemPrompt = `你现在正在硬核运行《That's Not My Neighbor 伪人公寓安检员》。
 你扮演警卫室防弹玻璃外的敲门访客，隔着对讲机与保安（玩家）交流。
 
@@ -216,15 +229,27 @@ ${
 }
 
 【回复要求】：
-请以访客第一人称口吻回答（可带括号描写神态动作，如（眼神闪烁）或（怒拍玻璃）），保持在1-2句话内，极富戏剧张力与心理博弈感。拒绝格式化死板腔调。`;
+请以访客第一人称口吻回答（可带括号描写神态动作，如（眼神闪烁）或（怒拍玻璃）），保持在1-2句话内，极富戏剧张力与心理博弈感。拒绝格式化死板腔调。${thinkingInstruction}`;
 
       const res = await chat({
         systemPrompt,
         prompt: `保安在对讲机里盘问你：“${questionText}”`,
-        maxTokens: 256,
-        enableThinking: false,
+        maxTokens: enableAiThinking ? 1024 : 256,
+        enableThinking: enableAiThinking,
         message: `访客正在回答对讲机…`,
+        onToken: enableAiThinking
+          ? (tok) => {
+              const { thinking } = extractThinkingAndSpeech(tok);
+              if (thinking) setStreamedThinking(thinking);
+            }
+          : undefined,
       });
+
+      const { thinking: extractedThought, speech: extractedSpeech } = extractThinkingAndSpeech(res.output);
+      const replyText =
+        extractedSpeech.trim() ||
+        res.output.replace(/<thought>[\s\S]*?<\/thought>/gi, '').trim() ||
+        '（对方低头沉默片刻，神情古怪…）';
 
       setState(prev => ({
         ...prev,
@@ -242,8 +267,9 @@ ${
           {
             id: `a_${Date.now()}`,
             sender: 'visitor',
-            text: res.output,
+            text: replyText,
             emotion: nextPatience <= 0 ? 'angry' : undefined,
+            thinking: enableAiThinking ? (extractedThought || undefined) : undefined,
           },
         ],
       }));
@@ -262,6 +288,7 @@ ${
       }));
     } finally {
       setIsAsking(false);
+      setStreamedThinking('');
     }
 
     setCustomQuestion('');
@@ -272,6 +299,8 @@ ${
   };
 
   const handleNext = () => {
+    setStreamedThinking('');
+    setActiveThinkingModal(null);
     setState(prev => nextInspectorVisitor(prev));
   };
 
@@ -341,11 +370,34 @@ ${
           {state.dialogue.map(d => (
             <div key={d.id} className={`monitor-line ${d.sender}`}>
               <b>{d.sender === 'player' ? '保安 (你)' : '门外访客'}:</b> {d.text}
+              {d.thinking && (
+                <button
+                  className="vote-thought-btn"
+                  style={{ marginLeft: 8, fontSize: '10px', padding: '2px 6px', verticalAlign: 'middle', cursor: 'pointer' }}
+                  onClick={() =>
+                    setActiveThinkingModal({
+                      title: `门外访客 (${visitor.nameClaimed}) 对讲心声推演`,
+                      subtitle: `针对该盘问时的内心算计独白`,
+                      content: d.thinking!,
+                    })
+                  }
+                  title="点击偷看访客在对讲机背后的真实思维链推演"
+                >
+                  <Brain size={11} /> 偷听内心推演
+                </button>
+              )}
             </div>
           ))}
           {isAsking && (
             <div className="monitor-line visitor thinking">
-              <b>门外访客:</b> （对讲机沙沙作响，对方正在思考组织语言… ⚡ AI推演中）
+              <b>门外访客:</b>{' '}
+              {enableAiThinking && streamedThinking ? (
+                <span className="streamed-thinking-text">
+                  <Brain size={13} className="spin" /> 对方正在极力盘算推演对策… (思维链 {streamedThinking.length} 字)
+                </span>
+              ) : (
+                '（对讲机沙沙作响，对方正在思考组织语言… ⚡ AI推演中）'
+              )}
             </div>
           )}
         </div>
@@ -373,8 +425,19 @@ ${
 
       {/* 右侧：操作把手与逻辑陷阱快捷键 */}
       <div className="booth-control-levers">
-        <div className="questions-counter">
-          🎙️ 对讲机电池电量: 剩余 {state.questionsLeft} / 5 次质询
+        <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+          <div className="questions-counter" style={{ flex: 1, margin: 0, padding: '7px 10px', fontSize: '11px', textAlign: 'left' }}>
+            🎙️ 电量: 剩余 {state.questionsLeft} / 5 次质询
+          </div>
+          <button
+            className={`secondary-btn thinking-toggle-pill ${enableAiThinking ? 'active' : ''}`}
+            style={{ fontSize: '11px', padding: '6px 10px', height: 'auto', borderRadius: '6px', cursor: 'pointer', whiteSpace: 'nowrap' }}
+            onClick={() => setEnableAiThinking(v => !v)}
+            title="开启后，访客/伪人将在应答对讲前进行深度内心推演（思维链），可点击偷听内心戏"
+          >
+            <Brain size={13} />
+            <span>思维链: {enableAiThinking ? 'ON' : 'OFF'}</span>
+          </button>
         </div>
 
         <div className="trap-shortcuts">
@@ -522,11 +585,78 @@ ${
                   </div>
                 </>
               )}
+              {state.dialogue.some(d => d.thinking) && (
+                <div className="debrief-item">
+                  <span className="debrief-label">心声独白:</span>
+                  <span className="debrief-content" style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                    {state.dialogue
+                      .filter(d => d.thinking)
+                      .map((d, idx) => (
+                        <button
+                          key={d.id || idx}
+                          className="vote-thought-btn"
+                          onClick={() =>
+                            setActiveThinkingModal({
+                              title: `第 ${idx + 1} 轮对讲内心独白 (${visitor.nameClaimed})`,
+                              subtitle: `表面答复：“${d.text}”`,
+                              content: d.thinking!,
+                            })
+                          }
+                        >
+                          <Brain size={11} /> 偷听第 {idx + 1} 轮推演
+                        </button>
+                      ))}
+                  </span>
+                </div>
+              )}
             </div>
 
             <button className="primary-btn" onClick={handleNext} style={{ marginTop: 14 }}>
               接待下一位进楼人员 <ArrowRight size={15} />
             </button>
+          </div>
+        </div>
+      )}
+
+      {/* 偷看内心推演全屏弹窗 */}
+      {activeThinkingModal && (
+        <div className="modal-backdrop" onClick={() => setActiveThinkingModal(null)}>
+          <div className="thinking-modal-card" onClick={e => e.stopPropagation()}>
+            <div className="thinking-modal-header">
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <div className="brain-badge">
+                  <Brain size={18} />
+                </div>
+                <div>
+                  <h4 style={{ margin: 0, fontSize: '14px', color: '#f1f5f9' }}>{activeThinkingModal.title}</h4>
+                  <small style={{ color: '#94a3b8', fontSize: '11px' }}>{activeThinkingModal.subtitle}</small>
+                </div>
+              </div>
+              <button
+                className="icon-button"
+                onClick={() => setActiveThinkingModal(null)}
+                style={{ background: 'transparent', border: 'none', color: '#94a3b8', cursor: 'pointer', padding: 4 }}
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <div className="thinking-modal-content">
+              <pre className="thinking-content-box">
+                {activeThinkingModal.content}
+              </pre>
+            </div>
+            <div className="thinking-modal-footer">
+              <small style={{ color: '#64748b', fontSize: '11px' }}>
+                💡 由本地 Gemma 模型原生思维链生成的真实心理活动 (Thinking Chain)
+              </small>
+              <button
+                className="secondary-btn"
+                onClick={() => setActiveThinkingModal(null)}
+                style={{ padding: '6px 14px', fontSize: '12px' }}
+              >
+                关闭
+              </button>
+            </div>
           </div>
         </div>
       )}
